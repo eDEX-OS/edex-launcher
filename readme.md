@@ -1,100 +1,26 @@
-# Kvaesitso
+# eDEX Launcher
 
-<img src="https://raw.githubusercontent.com/MM2-0/Kvaesitso/main/assets/icons/ic_launcher.png" width="128">
+The phone member of the eDEX family: a search-first Android launcher with the eDEX look, built on
+[Kvaesitso](https://github.com/MM2-0/Kvaesitso) by MM20.
 
-Kvaesitso is a search focused, free and open source launcher for Android.
+> Work in progress. Milestones: eDEX themes and looks, procedural live backgrounds, general icon-pack support,
+> Aetheris integration. Upstream search, widgets and icon-pack features are kept.
 
-[Website and documentation](https://kvaesitso.mm20.de)
+- Application id: `dev.nullsect0r.edexlauncher`
+- Source: https://github.com/eDEX-OS/edex-launcher
+- Desktop sibling: eDEX-DE
 
-## Installation
-
-Kvaesitso can be installed on Android devices running Android 8.0 or higher, but a Google Pixel
-device running Android 11 or higher is recommended for the best experience.
-
-> [!IMPORTANT]
-> Kvaesitso is not signed with a verified developer's key. You need to allow apps from unverified
-> developers in order to install it.
->
-> See [https://support.google.com/android/answer/17588095](https://support.google.com/android/answer/17588095)
-
-
-### Using an F-Droid client and MM20's repo
-
-The preferred way of installation is using the [F-Droid](https://f-droid.org) application. That way
-you will always be notified about updates. Kvaesitso is available in the official F-Droid
-repository, but all features depending on non-foss external APIs were removed.
-For feature-complete builds you can add [MM20's repository](https://fdroid.mm20.de). Just scan the
-code below or open
-the link on your phone:
-
-<img src="https://fdroid.mm20.de/repo/index.png" width="150" alt="QR code">
-
-https://fdroid.mm20.de/repo/
-
-The same version is also available
-in [IzzyOnDroid's repository](https://apt.izzysoft.de/fdroid/index/apk/de.mm20.launcher2.release).
-
-### Manual installation
-
-You can also download the latest release from
-the [releases page](https://github.com/MM2-0/Kvaesitso/releases/latest) and install it manually.
-
-## Report issues
-
-If you notice any bugs or issues create a new issue in
-the [issue tracker](https://github.com/MM2-0/Kvaesitso/issues). Before you do, please search the
-existing issues for any similar issues. Please include any relevant information such as steps to
-reproduce, stack traces, logs, and device information. These information can be founder under
-Settings > Debug > Crash reporter and Settings > Debug > Export debug information.
-
-## Feature requests
-
-If you have an idea for a new feature, just create a new issue. However, there is no guarantee that
-they will be implemented.
-
-## Contribute
-
-Contributions are always welcome. If you want to fix any existing issues just create a new pull
-request. If you plan to implement any (bigger) new features, please
-create an issue first so we can discuss if and how this feature should be implemented.
-
-If you want to help translating,
-see [how to translate the project.](https://kvaesitso.mm20.de/docs/contributor-guide/i18n)
-
-<a href="https://i18n.mm20.de/engage/kvaesitso/">
-<img src="https://i18n.mm20.de/widgets/kvaesitso/-/287x66-grey.png" alt ="Translation Status">
-</a>
-
-## Links
-
-- User guide: https://kvaesitso.mm20.de/docs/user-guide
-- F-Droid-Repository: https://fdroid.mm20.de
-
-## Thanks to
-
-- [@EliotAku](https://github.com/EliotAku) for the app icon
-- All [translators and code contributors](https://github.com/MM2-0/Kvaesitso/graphs/contributors)
-
-## License
-
-This software is free software licensed under the GNU General Public License 3.0.
+## Building
 
 ```
-
-Copyright (C) 2021–2026 MM2-0 and the Kvaesitso contributors
-
-This program is free software: you can redistribute it and/or modify
-it under the terms of the GNU General Public License as published by
-the Free Software Foundation, either version 3 of the License, or
-(at your option) any later version.
-
-This program is distributed in the hope that it will be useful,
-but WITHOUT ANY WARRANTY; without even the implied warranty of
-MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
-GNU General Public License for more details.
-
-You should have received a copy of the GNU General Public License
-along with this program.  If not, see <https://www.gnu.org/licenses/>.
+./gradlew :app:app:assembleDefaultDebug
 ```
 
-The plugin SDK modules (`plugins/sdk` and `core/shared`) are licensed under the Apache License 2.0.
+Requires JDK 21 and the Android SDK (`local.properties` with `sdk.dir`). API keys (weather, maps) are read from
+local properties / CI secrets and are never committed.
+
+## Licence
+
+eDEX additions (`edex/`): **AGPL-3.0-or-later** (see `LICENSE`). Files originating from Kvaesitso remain
+**GPL-3.0-or-later** (`LICENSES/`), see `NOTICE.md` and `REUSE.toml`. Every change to an upstream file is listed
+in `PATCHES.md`. Based on Kvaesitso by MM20; not endorsed by that project.

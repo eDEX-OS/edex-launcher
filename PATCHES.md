@@ -1,0 +1,13 @@
+# PATCHES — changes to upstream Kvaesitso files
+
+Base: Kvaesitso v1.42.1 (`upstream` remote = https://github.com/MM2-0/Kvaesitso). Merge upstream release tags only.
+All new code lives in `edex/*` modules. Every touched upstream file is listed here with the reason.
+
+| File | Change | Why |
+|---|---|---|
+| `app/app/build.gradle.kts` | applicationId `dev.nullsect0r.edexlauncher`; dropped `.release` suffix; versionName | M0 rename (code namespace `de.mm20.launcher2` intentionally unchanged to keep merges cheap) |
+| `app/ui/src/{debug,nightly,release}/res/xml/shortcuts.xml` | targetPackage | follow applicationId |
+| `core/base/src/*/res/values/strings.xml` | `app_name` | branding |
+| `core/base/src/*/res/mipmap-anydpi-v26/ic_launcher.xml`, `values/ic_launcher_background.xml`, `drawable/ic_edex_foreground.xml` | eDEX adaptive icon | branding |
+| `readme.md`, `LICENSE.txt`→see `LICENSE`, `LICENSES/` | licence layout | AGPL project / GPL upstream files |
+| `.github/workflows/{build-nightly,deploy-docs,trigger-fdroid-repo-rebuild}.yml` | removed | upstream-specific secrets/hosting; replaced by `edex-build.yml` |

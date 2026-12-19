@@ -1,0 +1,16 @@
+version = 1
+SPDX-PackageName = "eDEX Launcher"
+
+# Default: upstream Kvaesitso code
+[[annotations]]
+path = "**"
+precedence = "aggregate"
+SPDX-FileCopyrightText = "2021-2026 MM20 and Kvaesitso contributors"
+SPDX-License-Identifier = "GPL-3.0-or-later"
+
+# eDEX additions
+[[annotations]]
+path = ["edex/**", "PATCHES.md", "NOTICE.md", "PLAN.md", ".github/workflows/edex-*.yml"]
+precedence = "override"
+SPDX-FileCopyrightText = "2026 Ari Cummings"
+SPDX-License-Identifier = "AGPL-3.0-or-later"
