@@ -11,3 +11,4 @@ All new code lives in `edex/*` modules. Every touched upstream file is listed he
 | `core/base/src/*/res/mipmap-anydpi-v26/ic_launcher.xml`, `values/ic_launcher_background.xml`, `drawable/ic_edex_foreground.xml` | eDEX adaptive icon | branding |
 | `readme.md`, `LICENSE.txt`→see `LICENSE`, `LICENSES/` | licence layout | AGPL project / GPL upstream files |
 | `.github/workflows/{build-nightly,deploy-docs,trigger-fdroid-repo-rebuild}.yml` | removed | upstream-specific secrets/hosting; replaced by `edex-build.yml` |
+| `data/themes/.../colors/ColorsRepository.kt` | built-in list + lookup include `EdexColors` (2 lines) | M1 eDEX palettes (new: `EdexColors.kt`, generated `EdexPalettes.kt`) |

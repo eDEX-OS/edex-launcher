@@ -32,6 +32,7 @@ class ColorsRepository(
         if (id == DefaultThemeId) return flowOf(default)
         if (id == HighContrastThemeId) return flowOf(highContrast)
         if (id == BlackAndWhiteThemeId) return flowOf(blackAndWhite)
+        edexColorsById(id)?.let { return flowOf(it) }
         return database.themeDao().getColors(id).map { it?.let { Colors(it) } }
             .flowOn(Dispatchers.Default)
     }
@@ -65,7 +66,7 @@ class ColorsRepository(
             default,
             highContrast,
             blackAndWhite,
-        )
+        ) + EdexColors
     }
 
     private val default: Colors
