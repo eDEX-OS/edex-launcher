@@ -4,6 +4,7 @@
 // text, mono labels and times.
 package de.mm20.launcher2.ui.edex.aetheris
 
+import androidx.compose.ui.text.withStyle
 import android.os.Bundle
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
@@ -55,6 +56,10 @@ import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.em
+import androidx.compose.ui.unit.sp
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.ui.focus.onFocusChanged
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LifecycleEventEffect
 import de.mm20.launcher2.ui.base.BaseActivity
@@ -82,7 +87,7 @@ class AetherisChatActivity : BaseActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         enableEdgeToEdge()
         super.onCreate(savedInstanceState)
-        val thread = intent.getStringExtra(EXTRA_THREAD) ?: AetherisAssist.THREAD
+        val thread = dev.nullsect0r.edex.aetheris.AetherisLinks.normaliseThread(intent.getStringExtra(EXTRA_THREAD))
         val initial = intent.getStringExtra(dev.nullsect0r.edex.aetheris.AetherisRuntime.EXTRA_QUERY)
         val store = AetherisStore.get(this)
         if (!store.paired.value) {
@@ -106,39 +111,81 @@ class AetherisChatActivity : BaseActivity() {
         }
     }
 
+    override fun onNewIntent(intent: android.content.Intent) {
+        super.onNewIntent(intent)
+        // A notification for another thread while the sheet is open: show that thread.
+        if (intent.getStringExtra(EXTRA_THREAD) != this.intent.getStringExtra(EXTRA_THREAD) ||
+            intent.hasExtra(dev.nullsect0r.edex.aetheris.AetherisRuntime.EXTRA_QUERY)
+        ) {
+            setIntent(intent); recreate()
+        }
+    }
+
     companion object {
-        const val EXTRA_THREAD = "thread"
+        const val EXTRA_THREAD = dev.nullsect0r.edex.aetheris.AetherisLinks.EXTRA_THREAD
     }
 }
 
-private data class Msg(val key: String, val role: String, val text: String, val ts: Double?, val pending: Boolean = false)
+private data class Msg(
+    val key: String,
+    val role: String, // user · assistant · system · summary
+    val text: String,
+    val ts: Double?,
+    val pending: Boolean = false,
+)
 
 private fun clock(ts: Double?): String =
     if (ts == null) "" else DateFormat.getTimeInstance(DateFormat.SHORT).format(Date((ts * 1000).toLong()))
+
+/** "✓ Thought for 4 s, ran 3 tool calls and 1 bash script · 12 s · 14:05" from a turn_end event. */
+private fun summary(d: JsonObject, ts: Double?): String {
+    fun n(k: String) = d[k]?.jsonPrimitive?.doubleOrNull
+    val parts = mutableListOf<String>()
+    n("thinking_seconds")?.takeIf { it >= 1 }?.let { parts += "Thought for ${it.toInt()} s" }
+    val tools = n("tool_calls")?.toInt() ?: 0
+    val bash = n("bash_calls")?.toInt() ?: 0
+    if (tools > 0 || bash > 0) {
+        val t = listOfNotNull(
+            if (tools > 0) "$tools tool call" + if (tools == 1) "" else "s" else null,
+            if (bash > 0) "$bash bash script" + if (bash == 1) "" else "s" else null,
+        ).joinToString(" and ")
+        parts += if (parts.isEmpty()) "Ran $t" else "ran $t"
+    }
+    val head = parts.joinToString(", ").ifEmpty { "Done" }
+    return listOfNotNull("✓ $head", n("seconds")?.let { "${it.toInt()} s" }, clock(ts).ifEmpty { null }).joinToString(" · ")
+}
 
 @Composable
 private fun ChatSheet(store: AetherisStore, client: AetherisClient, thread: String, initial: String?) {
     val context = LocalContext.current
     val messages = remember { mutableStateListOf<Msg>() }
     val drafts = remember { mutableStateMapOf<String, String>() }
+    val running = remember { mutableStateMapOf<String, Long>() } // turn → started (ms)
     var input by rememberSaveable { mutableStateOf("") }
     var error by remember { mutableStateOf<String?>(null) }
     var sentInitial by rememberSaveable { mutableStateOf(false) }
     var loaded by remember { mutableStateOf(false) }
+    var focused by remember { mutableStateOf(false) }
     val scope = rememberCoroutineScope()
     val list = rememberLazyListState()
     val paired by store.paired.collectAsState()
 
     fun add(e: JsonObject) {
         val d = e["data"]?.jsonObject ?: return
-        val role = d.str("role") ?: return
-        if (role == "system") return
         val key = e["id"]?.jsonPrimitive?.longOrNull?.toString() ?: return
-        d.str("client_id")?.let { cid -> messages.removeAll { it.key == cid } }
-        if (messages.none { it.key == key }) {
-            messages += Msg(key, role, d.str("text") ?: "", e["ts"]?.jsonPrimitive?.doubleOrNull)
+        val ts = e["ts"]?.jsonPrimitive?.doubleOrNull
+        when (e.str("kind")) {
+            "message" -> {
+                val role = d.str("role") ?: return
+                if (role == "system" && d.str("source") != "events") return
+                d.str("client_id")?.let { cid -> messages.removeAll { it.key == cid } }
+                if (messages.none { it.key == key }) messages += Msg(key, role, d.str("text") ?: "", ts)
+            }
+            "turn_end" -> {
+                e.str("turn")?.let { drafts.remove(it); running.remove(it) }
+                if (messages.none { it.key == key }) messages += Msg(key, "summary", summary(d, ts), ts)
+            }
         }
-        e.str("turn")?.let { drafts.remove(it) }
     }
 
     fun send(text: String) {
@@ -156,11 +203,12 @@ private fun ChatSheet(store: AetherisStore, client: AetherisClient, thread: Stri
     LaunchedEffect(thread) {
         var since: Long? = null
         try {
-            val events = withContext(Dispatchers.IO) { client.events(thread, 60) }
-            events.filter { it.str("kind") == "message" }.forEach(::add)
+            val events = withContext(Dispatchers.IO) { client.events(thread, 80) }
+            events.filter { it.str("kind") == "message" || it.str("kind") == "turn_end" }.forEach(::add)
             since = events.mapNotNull { it["id"]?.jsonPrimitive?.longOrNull }.maxOrNull()
         } catch (e: Exception) { error = e.message }
         loaded = true
+        if (messages.isNotEmpty()) list.scrollToItem(messages.size - 1)
         while (isActive && store.paired.value) {
             runCatching {
                 withContext(Dispatchers.IO) {
@@ -168,12 +216,14 @@ private fun ChatSheet(store: AetherisStore, client: AetherisClient, thread: Stri
                         ev.id?.let { since = it }
                         if (ev.data.str("thread") != thread) return@stream
                         withContext(Dispatchers.Main) {
+                            val turn = ev.data.str("turn")
                             when (ev.data.str("kind")) {
-                                "message" -> add(ev.data)
-                                "text_delta" -> ev.data.str("turn")?.let { t ->
-                                    drafts[t] = (drafts[t] ?: "") + (ev.data["data"]?.jsonObject?.str("text") ?: "")
+                                "message", "turn_end" -> add(ev.data)
+                                "turn_start" -> if (turn != null) running[turn] = System.currentTimeMillis()
+                                "text_delta" -> if (turn != null) {
+                                    if (turn !in running) running[turn] = System.currentTimeMillis()
+                                    drafts[turn] = (drafts[turn] ?: "") + (ev.data["data"]?.jsonObject?.str("text") ?: "")
                                 }
-                                "turn_end" -> ev.data.str("turn")?.let { drafts.remove(it) }
                             }
                         }
                     }
@@ -185,9 +235,11 @@ private fun ChatSheet(store: AetherisStore, client: AetherisClient, thread: Stri
     LaunchedEffect(loaded) {
         if (loaded && initial != null && !sentInitial) { sentInitial = true; send(initial) }
     }
-    LaunchedEffect(messages.size, drafts.values.sumOf { it.length }) {
-        val n = messages.size + drafts.size
-        if (n > 0) list.animateScrollToItem(n - 1)
+    // Pinned to the bottom as content arrives, unless the owner scrolled up.
+    LaunchedEffect(messages.size, drafts.values.sumOf { it.length }, running.size) {
+        val n = messages.size + drafts.size + if (running.isNotEmpty()) 1 else 0
+        val atBottom = !list.canScrollForward || list.layoutInfo.totalItemsCount <= 1
+        if (n > 0 && (atBottom || messages.lastOrNull()?.pending == true)) list.animateScrollToItem(n - 1)
     }
     // Presence while the sheet is in front: the phone's pushes wait meanwhile.
     var resumed by remember { mutableStateOf(false) }
@@ -201,74 +253,104 @@ private fun ChatSheet(store: AetherisStore, client: AetherisClient, thread: Stri
     }
 
     Column(Modifier.fillMaxSize().navigationBarsPadding().imePadding()) {
-        // Header: name, thread, and the way into the real app.
-        Row(Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
-            Column(Modifier.weight(1f)) {
-                Text(store.instanceName, style = Ae.title)
-                Text(if (thread == "main") "MAIN" else thread.removePrefix("project:").uppercase(), style = Ae.label12)
-            }
+        Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
+            Text(
+                androidx.compose.ui.text.buildAnnotatedString {
+                    withStyle(androidx.compose.ui.text.SpanStyle(color = if (paired) Ae.accent else Ae.danger)) { append("● ") }
+                    withStyle(androidx.compose.ui.text.SpanStyle(color = Ae.bone, fontWeight = androidx.compose.ui.text.font.FontWeight.Bold)) {
+                        append(store.instanceName.uppercase())
+                    }
+                    withStyle(androidx.compose.ui.text.SpanStyle(color = Ae.label)) {
+                        append(" · " + if (thread == "main") "main" else thread.removePrefix("project:"))
+                    }
+                },
+                style = Ae.label12, modifier = Modifier.weight(1f),
+            )
             if (AetherisOpen.appInstalled(context)) {
                 Text(
-                    "OPEN IN APP", style = Ae.control, color = Ae.accent,
+                    "Open in app", style = Ae.monoSmall.copy(color = Ae.accentBright),
                     modifier = Modifier.clickable { if (AetherisOpen.openInApp(context, thread)) (context as? android.app.Activity)?.finish() }
                         .padding(8.dp),
                 )
             }
         }
         Box(Modifier.fillMaxWidth().height(1.dp).background(Ae.line))
-        if (!paired) Text("Not paired", style = Ae.small, color = Ae.danger, modifier = Modifier.padding(20.dp))
-        error?.let { Text(it, style = Ae.monoSmall, color = Ae.danger, modifier = Modifier.padding(horizontal = 20.dp, vertical = 6.dp)) }
+        error?.let { Text("× $it", style = Ae.monoSmall.copy(color = Ae.danger), modifier = Modifier.padding(horizontal = 16.dp, vertical = 6.dp)) }
         LazyColumn(
             Modifier.weight(1f).fillMaxWidth(), state = list,
-            contentPadding = PaddingValues(horizontal = 20.dp, vertical = 12.dp),
-            verticalArrangement = Arrangement.spacedBy(14.dp),
+            contentPadding = PaddingValues(horizontal = 16.dp, vertical = 16.dp),
+            verticalArrangement = Arrangement.spacedBy(16.dp),
         ) {
             items(messages, key = { it.key }) { m ->
-                if (m.role == "user") OwnerBlock(m) else AssistantBlock(m.text, clock(m.ts))
+                when (m.role) {
+                    "user" -> OwnerBlock(m)
+                    "summary" -> Text(m.text, style = Ae.monoSmall.copy(fontSize = 11.sp, letterSpacing = 0.04.em))
+                    "system" -> Text(
+                        "※ Worker events · " + clock(m.ts) + " · " + m.text.lineSequence().firstOrNull().orEmpty(),
+                        style = Ae.monoSmall.copy(fontSize = 11.sp), maxLines = 1,
+                        overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
+                    )
+                    else -> AssistantBlock(m.text)
+                }
             }
-            items(drafts.entries.toList(), key = { "d" + it.key }) { AssistantBlock(it.value + " ▍", null, streaming = true) }
+            items(drafts.entries.toList(), key = { "d" + it.key }) { AssistantBlock(it.value, streaming = true) }
+            if (running.isNotEmpty()) item(key = "live") { AeLiveLine(running.values.min()) }
         }
-        // Composer: bordered field, mono SEND.
-        Row(
-            Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 10.dp)
-                .border(1.dp, Ae.lineStrong).background(Ae.ink2),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            Box(Modifier.weight(1f).padding(horizontal = 14.dp, vertical = 12.dp)) {
-                if (input.isEmpty()) Text("Message Aetheris", style = Ae.body.copy(color = Ae.label))
-                BasicTextField(
-                    input, { input = it }, textStyle = Ae.body, cursorBrush = SolidColor(Ae.accent),
-                    keyboardOptions = KeyboardOptions(imeAction = ImeAction.Send),
-                    keyboardActions = KeyboardActions(onSend = { send(input); input = "" }),
-                    modifier = Modifier.fillMaxWidth(),
+        // The prompt box: hairline above, a bordered field starting with ">", Enter sends.
+        Box(Modifier.fillMaxWidth().height(1.dp).background(Ae.line))
+        Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 10.dp)) {
+            Row(
+                Modifier.fillMaxWidth().border(1.dp, if (focused) Ae.accentBright else Ae.lineStrong)
+                    .padding(horizontal = 12.dp, vertical = 10.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text(">", style = Ae.control.copy(color = Ae.accentBright), modifier = Modifier.padding(end = 10.dp))
+                Box(Modifier.weight(1f)) {
+                    if (input.isEmpty()) Text("Message Aetheris", style = Ae.promptText.copy(color = Ae.label))
+                    BasicTextField(
+                        input, { input = it }, textStyle = Ae.promptText, cursorBrush = SolidColor(Ae.accentBright),
+                        keyboardOptions = KeyboardOptions(imeAction = ImeAction.Send),
+                        keyboardActions = KeyboardActions(onSend = { send(input); input = "" }),
+                        modifier = Modifier.fillMaxWidth().onFocusChanged { focused = it.isFocused },
+                    )
+                }
+            }
+            Row(Modifier.fillMaxWidth().padding(top = 6.dp)) {
+                Text("→ to Aetheris", style = Ae.monoSmall.copy(fontSize = 11.sp), modifier = Modifier.weight(1f))
+                Text(
+                    "Enter send", style = Ae.monoSmall.copy(fontSize = 11.sp, color = if (input.isBlank()) Ae.label else Ae.accentBright),
+                    modifier = Modifier.clickable(enabled = input.isNotBlank()) { send(input); input = "" },
                 )
             }
-            Text(
-                "SEND", style = Ae.control, color = if (input.isBlank()) Ae.label else Ae.accent,
-                modifier = Modifier.clickable(enabled = input.isNotBlank()) { send(input); input = "" }
-                    .padding(horizontal = 14.dp, vertical = 12.dp),
-            )
         }
     }
 }
 
 @Composable
 private fun OwnerBlock(m: Msg) {
-    BoxWithConstraints(Modifier.fillMaxWidth(), contentAlignment = Alignment.CenterEnd) {
-        Column(horizontalAlignment = Alignment.End, modifier = Modifier.widthIn(max = maxWidth * 0.86f)) {
-            Box(Modifier.border(1.dp, Ae.lineStrong).background(Ae.ink3).padding(horizontal = 14.dp, vertical = 10.dp)) {
-                Text(m.text, style = Ae.body)
-            }
+    Row(
+        Modifier.fillMaxWidth().background(Ae.ink2)
+            .height(androidx.compose.foundation.layout.IntrinsicSize.Min),
+    ) {
+        Box(Modifier.width(2.dp).fillMaxHeight().background(if (m.pending) Ae.label else Ae.lineStrong))
+        Row(Modifier.weight(1f).padding(horizontal = 12.dp, vertical = 8.dp), verticalAlignment = Alignment.Top) {
+            Text(">", style = Ae.promptText.copy(color = Ae.accentBright, fontWeight = androidx.compose.ui.text.font.FontWeight.Bold),
+                modifier = Modifier.padding(end = 8.dp))
+            Text(m.text, style = Ae.promptText, modifier = Modifier.weight(1f))
             val meta = if (m.pending) "Sending…" else clock(m.ts)
-            if (meta.isNotEmpty()) Text(meta, style = Ae.monoSmall, modifier = Modifier.padding(top = 4.dp))
+            if (meta.isNotEmpty()) Text(meta, style = Ae.monoSmall.copy(fontSize = 11.sp), modifier = Modifier.padding(start = 8.dp))
         }
     }
 }
 
 @Composable
-private fun AssistantBlock(text: String, time: String?, streaming: Boolean = false) {
-    Column(Modifier.fillMaxWidth().semantics { if (streaming) liveRegion = LiveRegionMode.Polite }) {
-        if (text.isNotBlank()) MarkdownText(text, onTextChange = {})
-        if (!time.isNullOrEmpty()) Text(time, style = Ae.monoSmall, modifier = Modifier.padding(top = 6.dp))
+private fun AssistantBlock(text: String, streaming: Boolean = false) {
+    Row(Modifier.fillMaxWidth().semantics { if (streaming) liveRegion = LiveRegionMode.Polite }) {
+        Text("●", style = Ae.reply.copy(color = Ae.bone, fontSize = 11.sp), modifier = Modifier.padding(top = 5.dp, end = 10.dp))
+        Box(Modifier.weight(1f)) {
+            androidx.compose.material3.ProvideTextStyle(Ae.reply) {
+                if (text.isNotBlank()) MarkdownText(text + if (streaming) " ▍" else "", onTextChange = {})
+            }
+        }
     }
 }

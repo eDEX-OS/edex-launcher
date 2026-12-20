@@ -38,7 +38,7 @@ class AetherisWidget : AppWidgetProvider() {
                 Triple(store.instanceName.uppercase(), "Offline", 0xFF9AA4A0.toInt())
             }
             val pi = PendingIntent.getActivity(
-                context, 1, AetherisRuntime.chatIntent(context),
+                context, 1, AetherisLinks.openIntent(context, "main"),
                 PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
             )
             val views = RemoteViews(context.packageName, R.layout.aetheris_widget).apply {
@@ -50,7 +50,7 @@ class AetherisWidget : AppWidgetProvider() {
             manager.updateAppWidget(ids, views)
         }
 
-        internal fun summary(threads: List<JsonObject>, name: String): Triple<String, String, Int> {
+        fun summary(threads: List<JsonObject>, name: String): Triple<String, String, Int> {
             val working = threads.count {
                 val s = (it["worker"] as? JsonObject)?.str("state")
                 s == "running" || s == "background"

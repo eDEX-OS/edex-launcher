@@ -28,3 +28,5 @@ All new code lives in `edex/*` modules. Every touched upstream file is listed he
 | `app/ui/.../launcher/searchbar/SearchBarActions.kt`, `app/ui/.../launcher/search/SearchVM.kt` | search actions go through `EdexSearchHooks.handle` first ("Ask Aetheris" answers inline) | 0.1.3 inline answers |
 | `app/ui/.../launcher/search/SearchColumn.kt` | `AetherisAssistResult` card at the top of the results | 0.1.3 inline answers |
 | `app/ui/src/main/AndroidManifest.xml` | `AetherisChatActivity` (fallback sheet) | 0.1.3 |
+| `app/ui/.../launcher/widgets/clock/ClockWidget.kt` | `AetherisStatusCard` in the free space between clock and dock | 0.1.4 status widget |
+| `app/ui/.../settings/homescreen/HomescreenSettingsScreen.kt` | "Aetheris status widget" toggle (1 line) | 0.1.4 |

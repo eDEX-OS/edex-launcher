@@ -31,4 +31,11 @@
     <string name="edex_icon_bg_translucent">Translucent</string>
     <string name="edex_icon_bg_none">None (icon only)</string>
     <string name="edex_icon_bg_opacity">Icon background opacity</string>
+    <string name="edex_look_reset_confirm_title">Reset look?</string>
+    <string name="edex_look_reset_confirm_text">This re-applies %1$s and discards your changes to it: colour scheme, theme, typography, shapes, transparency, surfaces, wallpaper blur and dim, search bar, clock, dock and icon theming. You can undo right after.</string>
+    <string name="edex_look_reset_confirm_action">Reset</string>
+    <string name="edex_look_undo">Undo reset</string>
+    <string name="edex_look_undo_summary">Bring back your previous appearance</string>
+    <string name="edex_status_widget">Aetheris status widget</string>
+    <string name="edex_status_widget_summary">A small card between the clock and the dock with active agents and weekly Claude usage. Shows while the launcher is paired with Aetheris; tap it to open Aetheris.</string>
 </resources>

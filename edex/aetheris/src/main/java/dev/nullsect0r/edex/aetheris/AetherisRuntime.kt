@@ -44,12 +44,12 @@ object AetherisRuntime {
         val app = context.applicationContext
         val store = AetherisStore.get(app)
         job = scope.launch {
-            store.paired.collectLatest { paired ->
-                if (!paired) return@collectLatest
+            store.session.collectLatest {
+                if (!store.paired.value) return@collectLatest
                 val client = AetherisClient.get(store)
                 runCatching { client.rotateIfDue() }.onFailure { Log.w(TAG, "rotate", it) }
                 launch { loop("channel") { client.channel("notify") { onChannel(app, client, it) } } }
-                launch { loop("stream") { if (store.notifications) client.stream(store.lastEventId.takeIf { it > 0 }) { onStream(app, store, it) } else delay(60_000) } }
+                launch { loop("stream") { if (store.notifications) client.stream(store.lastEventId.takeIf { it > 0 }) { onStream(app, store, it) } else delay(10_000) } }
                 launch { while (isActive) { AetherisWidget.refreshAll(app); delay(15 * 60_000L) } }
             }
         }
@@ -78,8 +78,9 @@ object AetherisRuntime {
         val action = d.str("action")
         if (action == "notify") {
             val args = d["args"]?.jsonObject
+            // The launcher's own device-channel requests always notify (the app doesn't get these).
             notify(context, rid.hashCode(), args?.str("title") ?: "Aetheris", args?.str("body") ?: "",
-                high = args?.str("urgency") == "high")
+                high = args?.str("urgency") == "high", thread = AetherisLinks.normaliseThread(args?.str("thread")))
             client.result(rid, "approved")
         } else {
             client.result(rid, "error", "eDEX Launcher only accepts notify requests")
@@ -91,25 +92,33 @@ object AetherisRuntime {
         if (ev.id == null) return // live deltas
         val d = ev.data["data"]?.jsonObject ?: return
         val thread = ev.data.str("thread") ?: "main"
+        // Stream notifications belong to the Aetheris app when it's installed (it gets the same stream as its
+        // own device); checked at the moment of notifying, never cached.
+        if (AetherisLinks.appInstalled(context)) return
         when (ev.data.str("kind")) {
             "question" -> notify(context, (d.str("qid") ?: thread).hashCode(),
-                d.str("project") ?: "Aetheris", d.str("question") ?: "", high = true)
+                d.str("project") ?: "Aetheris", d.str("question") ?: "", high = true,
+                thread = AetherisLinks.normaliseThread(d.str("project")?.let { "project:$it" } ?: thread))
             "notice" -> if (d.str("source") == "worker_note") notify(context, ev.id.hashCode(),
-                thread.removePrefix("project:"), d.str("text") ?: "", high = d.str("urgency") in setOf("urgent", "critical"))
+                thread.removePrefix("project:"), d.str("text") ?: "", high = d.str("urgency") in setOf("urgent", "critical"),
+                thread = AetherisLinks.normaliseThread(thread))
             "message" -> if (d.str("role") == "assistant" && d.str("urgency") != null && thread == "main")
-                notify(context, ev.id.hashCode(), store.instanceName, d.str("text") ?: "", high = false)
+                notify(context, ev.id.hashCode(), store.instanceName, d.str("text") ?: "", high = false, thread = "main")
         }
     }
 
-    fun notify(context: Context, id: Int, title: String, body: String, high: Boolean) {
+    fun notify(context: Context, id: Int, title: String, body: String, high: Boolean, thread: String = "main") {
         if (ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) !=
             PackageManager.PERMISSION_GRANTED && android.os.Build.VERSION.SDK_INT >= 33) return
         val nm = context.getSystemService(NotificationManager::class.java)
         nm.createNotificationChannel(
             NotificationChannel(CHANNEL, context.getString(R.string.aetheris_channel), NotificationManager.IMPORTANCE_DEFAULT)
         )
+        // Tapping opens the conversation behind it: the app on that thread, else the launcher's sheet.
+        // One request code per notification so each keeps its own target.
         val pi = PendingIntent.getActivity(
-            context, 0, chatIntent(context), PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
+            context, id, AetherisLinks.openIntent(context, thread),
+            PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
         )
         val n = NotificationCompat.Builder(context, CHANNEL)
             .setSmallIcon(android.R.drawable.stat_notify_chat)

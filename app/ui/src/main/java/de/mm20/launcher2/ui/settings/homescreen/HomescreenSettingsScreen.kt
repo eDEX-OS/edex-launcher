@@ -86,6 +86,7 @@ fun HomescreenSettingsScreen() {
     val chargingAnimation by viewModel.chargingAnimation.collectAsStateWithLifecycle(null)
 
     PreferenceScreen(title = stringResource(id = R.string.preference_screen_homescreen)) {
+        item { PreferenceCategory { de.mm20.launcher2.ui.edex.EdexHomeWidgetPreference() } } // eDEX
         item {
             PreferenceCategory {
                 SwitchPreference(

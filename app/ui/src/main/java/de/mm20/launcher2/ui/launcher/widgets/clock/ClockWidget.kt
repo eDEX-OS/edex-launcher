@@ -232,6 +232,11 @@ fun ClockWidget(
                             }
                         }
                     }
+                    // eDEX: Aetheris status card in the free space between the clock and the dock.
+                    if (fillScreenHeight && compact == false) de.mm20.launcher2.ui.edex.aetheris.AetherisStatusCard(
+                        Modifier.align(if (alignment == ClockWidgetAlignment.Center) Alignment.BottomCenter else Alignment.Center)
+                            .padding(bottom = if (alignment == ClockWidgetAlignment.Center) 24.dp else 0.dp)
+                    )
                 }
                 val dockProvider by viewModel.dockProvider.collectAsState()
                 if (dockProvider != null) {

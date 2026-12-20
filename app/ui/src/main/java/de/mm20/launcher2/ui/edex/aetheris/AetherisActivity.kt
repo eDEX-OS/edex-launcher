@@ -82,7 +82,9 @@ class AetherisActivity : BaseActivity() {
                 val paired by store.paired.collectAsState()
                 val i by intentState
                 Box(Modifier.fillMaxSize().background(Ae.ink).safeDrawingPadding()) {
-                    if (paired) {
+                    // A pairing link always pairs (replacing an old pairing), then shows the status.
+                    val pairLink = i?.data?.host == "pair" && !i?.data?.getQueryParameter("code").isNullOrBlank()
+                    if (paired && !pairLink) {
                         StatusScreen(store, client, onUnpair = {
                             store.clear()
                             MainScope().launch { AetherisSearchAction.set(this@AetherisActivity, searchActions, false) }
@@ -93,6 +95,7 @@ class AetherisActivity : BaseActivity() {
                             AetherisSearchAction.set(this@AetherisActivity, searchActions, true)
                             AetherisRuntime.start(this@AetherisActivity)
                             AetherisWidget.refreshAll(this@AetherisActivity)
+                            intentState.value = null
                         }
                     }
                 }

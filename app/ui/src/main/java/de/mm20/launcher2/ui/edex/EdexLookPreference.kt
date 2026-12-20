@@ -5,6 +5,18 @@ package de.mm20.launcher2.ui.edex
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Button
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 import androidx.compose.ui.res.stringResource
 import de.mm20.launcher2.preferences.edex.EdexLook
 import de.mm20.launcher2.preferences.edex.EdexLookSettings
@@ -38,11 +50,37 @@ fun EdexLookPreferences() {
         value = current,
         onValueChanged = { if (it != null) settings.setLook(it) },
     )
+    var confirm by remember { mutableStateOf(false) }
+    var undo by remember { mutableStateOf<(() -> Unit)?>(null) }
+    val scope = rememberCoroutineScope()
     if (customized) {
         Preference(
             title = stringResource(R.string.edex_look_reset),
             summary = stringResource(R.string.edex_look_reset_summary, name),
-            onClick = { settings.reset() },
+            onClick = { confirm = true },
+        )
+    }
+    undo?.let { u ->
+        Preference(
+            title = stringResource(R.string.edex_look_undo),
+            summary = stringResource(R.string.edex_look_undo_summary),
+            onClick = { u(); undo = null },
+        )
+        LaunchedEffect(u) { delay(15_000); if (undo === u) undo = null }
+    }
+    if (confirm) {
+        AlertDialog(
+            onDismissRequest = { confirm = false },
+            title = { Text(stringResource(R.string.edex_look_reset_confirm_title)) },
+            text = { Text(stringResource(R.string.edex_look_reset_confirm_text, name)) },
+            // Cancel is the prominent, safe choice; resetting is the quiet destructive one.
+            confirmButton = { Button(onClick = { confirm = false }) { Text(stringResource(android.R.string.cancel)) } },
+            dismissButton = {
+                TextButton(onClick = {
+                    confirm = false
+                    scope.launch { undo = settings.reset() }
+                }) { Text(stringResource(R.string.edex_look_reset_confirm_action), color = MaterialTheme.colorScheme.error) }
+            },
         )
     }
 }

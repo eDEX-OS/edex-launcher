@@ -31,6 +31,10 @@ class AetherisStore private constructor(context: Context) {
     private val _paired = MutableStateFlow(token != null && server != null)
     val paired: StateFlow<Boolean> = _paired
 
+    /** Bumped on every pairing change (new pairing, token cleared), so loops restart with fresh state. */
+    private val _session = MutableStateFlow(0L)
+    val session: StateFlow<Long> = _session
+
     val server: String? get() = prefs.getString("server", null)
     val token: String? get() = prefs.getString("token", null)
     val deviceId: Long get() = prefs.getLong("device_id", -1)
@@ -54,6 +58,7 @@ class AetherisStore private constructor(context: Context) {
             .putLong("rotated_at", System.currentTimeMillis())
             .commit()
         _paired.value = true
+        _session.value++
     }
 
     fun saveToken(token: String, expiresAt: Double?) {
@@ -64,6 +69,7 @@ class AetherisStore private constructor(context: Context) {
     fun clear() {
         prefs.edit().clear().commit()
         _paired.value = false
+        _session.value++
     }
 
     companion object {

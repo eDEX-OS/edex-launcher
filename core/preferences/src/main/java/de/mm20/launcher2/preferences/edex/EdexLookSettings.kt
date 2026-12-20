@@ -18,6 +18,7 @@ import kotlinx.coroutines.flow.callbackFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.first
 import java.util.UUID
 
 enum class EdexLook { Hybrid, Classic, Modern, Minimal, Stock }
@@ -232,8 +233,22 @@ class EdexLookSettings internal constructor(
         dataStore.update { look.applyTo(it) }
     }
 
-    /** Re-applies the current look, discarding custom changes. */
-    fun reset() = setLook(current())
+    /** Re-applies the current look, discarding custom changes. Returns an undo that restores them. */
+    suspend fun reset(): () -> Unit {
+        val before = dataStore.data.first()
+        setLook(current())
+        return { dataStore.update { before } }
+    }
+
+    private val _statusWidget = kotlinx.coroutines.flow.MutableStateFlow(prefs.getBoolean(KEY_STATUS_WIDGET, true))
+
+    /** The Aetheris status card on the home screen (shown only while paired). */
+    val aetherisStatusWidget: kotlinx.coroutines.flow.StateFlow<Boolean> = _statusWidget
+
+    fun setAetherisStatusWidget(enabled: Boolean) {
+        prefs.edit().putBoolean(KEY_STATUS_WIDGET, enabled).apply()
+        _statusWidget.value = enabled
+    }
 
     /** On a fresh install apply the default look (Hybrid) once. */
     fun ensureInitialized() {
@@ -246,5 +261,6 @@ class EdexLookSettings internal constructor(
         const val KEY_LOOK = "look"
         const val KEY_INIT = "initialized"
         const val KEY_ICON_BG = "icon_bg_opacity"
+        const val KEY_STATUS_WIDGET = "aetheris_status_widget"
     }
 }
