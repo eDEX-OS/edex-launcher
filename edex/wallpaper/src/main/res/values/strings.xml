@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- SPDX-License-Identifier: AGPL-3.0-or-later -->
+<resources>
+    <string name="edex_wallpaper_name">eDEX live background</string>
+    <string name="edex_wallpaper_description">Procedural eDEX backgrounds tinted by your launcher theme</string>
+</resources>

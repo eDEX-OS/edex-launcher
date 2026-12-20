@@ -15,6 +15,7 @@ dependencyResolutionManagement {
 
 include(":app:app")
 include(":app:ui")
+include(":edex:wallpaper")
 
 include(":core:base")
 include(":core:crashreporter")

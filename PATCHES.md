@@ -15,3 +15,5 @@ All new code lives in `edex/*` modules. Every touched upstream file is listed he
 | `core/preferences/.../Module.kt` | register `EdexLookSettings` (1 line) | M1 looks (new: `preferences/edex/EdexLookSettings.kt`) |
 | `app/ui/.../launcher/SharedLauncherActivity.kt` | `ensureInitialized()` on create; `EdexChromeOverlay()` above scaffold | M1 first-run look + chrome (new: `ui/edex/*`) |
 | `app/ui/.../settings/appearance/AppearanceSettingsScreen.kt` | Look preference at top (1 line) | M1 looks UI (new: `ui/edex/EdexLookPreference.kt`, `res/values/edex_strings.xml`) |
+| `settings.gradle.kts`, `app/ui/build.gradle.kts` | include/depend on `:edex:wallpaper` | M2 live backgrounds module |
+| `app/ui/.../launcher/scaffold/LauncherScaffold.kt` | `LaunchedEffect` feeding scaffold drag offset to `EdexParallax` (wallpaper offsets) | M2 gesture parallax |

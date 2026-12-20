@@ -10,4 +10,13 @@
     <string name="edex_look_custom">%1$s (custom)</string>
     <string name="edex_look_reset">Reset look</string>
     <string name="edex_look_reset_summary">Discard changes and re-apply %1$s</string>
+    <string name="edex_bg">Live background</string>
+    <string name="edex_bg_grid">eDEX grid</string>
+    <string name="edex_bg_rain">Glyph rain</string>
+    <string name="edex_bg_horizon">Horizon</string>
+    <string name="edex_bg_stars">Starfield</string>
+    <string name="edex_bg_picture">My picture…</string>
+    <string name="edex_bg_apply">Use as wallpaper</string>
+    <string name="edex_bg_active">Active. Tinted with the current theme</string>
+    <string name="edex_bg_inactive">Not active. Tap to preview and set</string>
 </resources>

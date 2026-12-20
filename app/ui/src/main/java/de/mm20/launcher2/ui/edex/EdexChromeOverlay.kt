@@ -32,9 +32,13 @@ import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.graphics.toArgb
 import de.mm20.launcher2.preferences.edex.EdexChrome
+import dev.nullsect0r.edex.wallpaper.EdexWallpaperPrefs
 import de.mm20.launcher2.preferences.edex.EdexLookSettings
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.withContext
 import org.koin.compose.koinInject
 import java.util.Locale
 
@@ -42,8 +46,14 @@ import java.util.Locale
 fun BoxScope.EdexChromeOverlay() {
     val settings: EdexLookSettings = koinInject()
     val chrome by settings.chrome.collectAsState(EdexChrome())
-    if (chrome.isEmpty) return
     val accent = MaterialTheme.colorScheme.primary
+    val ctx = LocalContext.current
+    val bgArgb = MaterialTheme.colorScheme.background.toArgb()
+    val accentArgb = accent.toArgb()
+    LaunchedEffect(bgArgb, accentArgb) {
+        withContext(Dispatchers.IO) { EdexWallpaperPrefs.setColors(ctx, bgArgb, accentArgb) }
+    }
+    if (chrome.isEmpty) return
 
     if (chrome.scanlines) {
         Canvas(Modifier.fillMaxSize()) {

@@ -1102,6 +1102,13 @@ internal fun LauncherScaffold(
                 )
             }
 
+        // eDEX: gesture parallax for the live background
+        LaunchedEffect(state, view) {
+            androidx.compose.runtime.snapshotFlow { state.currentOffset }.collect {
+                dev.nullsect0r.edex.wallpaper.EdexParallax.update(wallpaperManager, view, it.x / widthPx, it.y / heightPx)
+            }
+        }
+
         LaunchedEffect(state.isAtTop, state.isAtBottom) {
             if (state.currentProgress > 0f && state.currentProgress < 1f) {
                 return@LaunchedEffect

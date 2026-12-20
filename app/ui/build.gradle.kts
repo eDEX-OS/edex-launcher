@@ -128,6 +128,7 @@ dependencies {
     implementation(project(":data:calendar"))
     implementation(project(":services:search"))
     implementation(project(":core:preferences"))
+    implementation(project(":edex:wallpaper"))
     implementation(project(":data:applications"))
     implementation(project(":data:appshortcuts"))
     implementation(project(":data:calculator"))
