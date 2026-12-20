@@ -3,7 +3,7 @@
 // uBg / uAccent (linear-ish RGB 0..1).
 package dev.nullsect0r.edex.wallpaper
 
-enum class Scene { Grid, Rain, Horizon, Stars, Picture }
+enum class Scene { Grid, Rain, Horizon, Stars, Picture, Video }
 
 internal object Scenes {
     const val VS = """#version 300 es
@@ -154,11 +154,36 @@ void main() {
 }
 """
 
+    /** User video: external OES texture from MediaPlayer, cover-fit, parallax pan, light tint. */
+    const val VIDEO = """#version 300 es
+#extension GL_OES_EGL_image_external_essl3 : require
+precision highp float;
+in vec2 vUv;
+out vec4 frag;
+uniform vec2 uRes;
+uniform float uPar;
+uniform vec3 uAccent;
+uniform samplerExternalOES uTex;
+uniform vec2 uTexSize;
+uniform mat4 uSt;
+void main() {
+    float sa = uRes.x / uRes.y;
+    float ta = uTexSize.x / max(uTexSize.y, 1.0);
+    vec2 scale = sa < ta ? vec2(sa / ta, 1.0) : vec2(1.0, ta / sa);
+    float slack = 1.0 - scale.x;
+    vec2 uv = vUv * scale + vec2(slack * (0.5 + uPar), (1.0 - scale.y) * 0.5);
+    vec3 col = texture(uTex, (uSt * vec4(uv, 0.0, 1.0)).xy).rgb;
+    col = mix(col, col * (0.75 + 0.25 * uAccent), 0.35);
+    frag = vec4(col, 1.0);
+}
+"""
+
     fun fragment(scene: Scene): String = when (scene) {
         Scene.Grid -> GRID
         Scene.Rain -> RAIN
         Scene.Horizon -> HORIZON
         Scene.Stars -> STARS
         Scene.Picture -> PICTURE
+        Scene.Video -> VIDEO
     }
 }

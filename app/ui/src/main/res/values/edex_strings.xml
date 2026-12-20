@@ -16,6 +16,7 @@
     <string name="edex_bg_horizon">Horizon</string>
     <string name="edex_bg_stars">Starfield</string>
     <string name="edex_bg_picture">My picture…</string>
+    <string name="edex_bg_video">My video…</string>
     <string name="edex_bg_apply">Use as wallpaper</string>
     <string name="edex_bg_active">Active. Tinted with the current theme</string>
     <string name="edex_bg_inactive">Not active. Tap to preview and set</string>

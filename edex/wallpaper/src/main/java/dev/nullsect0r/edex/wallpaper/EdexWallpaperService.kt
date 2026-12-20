@@ -4,6 +4,10 @@ package dev.nullsect0r.edex.wallpaper
 import android.content.SharedPreferences
 import android.graphics.Bitmap
 import android.graphics.ImageDecoder
+import android.graphics.SurfaceTexture
+import android.media.MediaPlayer
+import android.opengl.GLES11Ext
+import android.view.Surface
 import android.opengl.EGLSurface
 import android.opengl.GLES20
 import android.os.Build
@@ -28,6 +32,11 @@ class EdexWallpaperService : WallpaperService() {
         private var surface: EGLSurface? = null
         private var program: Program? = null
         private var texture = 0
+        private var videoTex = 0
+        private var videoSt: SurfaceTexture? = null
+        private var videoSurface: Surface? = null
+        private var player: MediaPlayer? = null
+        private val stMatrix = FloatArray(16)
         private var texW = 1f
         private var texH = 1f
         private var width = 1
@@ -75,6 +84,7 @@ class EdexWallpaperService : WallpaperService() {
 
         override fun onVisibilityChanged(v: Boolean) {
             visible = v
+            gl.post { player?.let { runCatching { if (v) it.start() else it.pause() } } }
             gl.removeCallbacks(frame)
             if (v) gl.post(frame)
         }
@@ -104,6 +114,10 @@ class EdexWallpaperService : WallpaperService() {
         private fun releaseGl() {
             program?.release(); program = null
             deleteTexture(texture); texture = 0
+            player?.release(); player = null
+            videoSurface?.release(); videoSurface = null
+            videoSt?.release(); videoSt = null
+            deleteTexture(videoTex); videoTex = 0
         }
 
         private fun rebuild() {
@@ -116,12 +130,41 @@ class EdexWallpaperService : WallpaperService() {
                     bmp.recycle()
                 }
             }
+            if (scene == Scene.Video && !startVideo()) scene = Scene.Grid
             program = try {
                 Program(Scenes.VS, Scenes.fragment(scene))
             } catch (e: Exception) {
                 Log.e(TAG, "shader", e); Program(Scenes.VS, Scenes.fragment(Scene.Stars))
             }
             dirty = false
+        }
+
+        /** Looping, muted video decoded by MediaPlayer into an external texture. Plays only while visible. */
+        private fun startVideo(): Boolean {
+            val uri = EdexWallpaperPrefs.video(this@EdexWallpaperService) ?: return false
+            return try {
+                videoTex = newTexture(GLES20.GL_LINEAR, GLES20.GL_CLAMP_TO_EDGE, GLES11Ext.GL_TEXTURE_EXTERNAL_OES)
+                val st = SurfaceTexture(videoTex).also { videoSt = it }
+                val surf = Surface(st).also { videoSurface = it }
+                player = MediaPlayer().apply {
+                    setDataSource(this@EdexWallpaperService, uri)
+                    setSurface(surf)
+                    isLooping = true
+                    setVolume(0f, 0f)
+                    setOnVideoSizeChangedListener { _, w, h -> texW = w.toFloat(); texH = h.toFloat() }
+                    prepare()
+                    texW = videoWidth.toFloat().coerceAtLeast(1f); texH = videoHeight.toFloat().coerceAtLeast(1f)
+                    if (visible) start()
+                }
+                true
+            } catch (e: Exception) {
+                Log.w(TAG, "video", e)
+                player?.release(); player = null
+                videoSurface?.release(); videoSurface = null
+                videoSt?.release(); videoSt = null
+                deleteTexture(videoTex); videoTex = 0
+                false
+            }
         }
 
         private fun loadPicture(): Bitmap? {
@@ -155,6 +198,13 @@ class EdexWallpaperService : WallpaperService() {
             val ac = prefs.getInt(EdexWallpaperPrefs.KEY_ACCENT, 0xFF00D4FF.toInt())
             p.f3("uBg", r(bg), g(bg), b(bg))
             p.f3("uAccent", r(ac), g(ac), b(ac))
+            videoSt?.let { st ->
+                runCatching { st.updateTexImage() }
+                st.getTransformMatrix(stMatrix)
+                p.tex("uTex", 0, videoTex, GLES11Ext.GL_TEXTURE_EXTERNAL_OES)
+                p.f2("uTexSize", texW, texH)
+                p.m4("uSt", stMatrix)
+            }
             if (texture != 0) {
                 p.tex("uTex", 0, texture)
                 p.f2("uTexSize", texW, texH)

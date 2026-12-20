@@ -35,12 +35,20 @@ fun EdexBackgroundPreferences() {
         }
     }
 
+    val videoPicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        if (uri != null) {
+            EdexWallpaperPrefs.setVideo(context, uri)
+            scene = Scene.Video
+        }
+    }
+
     val names = mapOf(
         Scene.Grid to stringResource(R.string.edex_bg_grid),
         Scene.Rain to stringResource(R.string.edex_bg_rain),
         Scene.Horizon to stringResource(R.string.edex_bg_horizon),
         Scene.Stars to stringResource(R.string.edex_bg_stars),
         Scene.Picture to stringResource(R.string.edex_bg_picture),
+        Scene.Video to stringResource(R.string.edex_bg_video),
     )
     ListPreference(
         title = stringResource(R.string.edex_bg),
@@ -49,6 +57,8 @@ fun EdexBackgroundPreferences() {
         onValueChanged = {
             if (it == Scene.Picture) {
                 picker.launch(arrayOf("image/*"))
+            } else if (it == Scene.Video) {
+                videoPicker.launch(arrayOf("video/*"))
             } else {
                 EdexWallpaperPrefs.setScene(context, it)
                 scene = it

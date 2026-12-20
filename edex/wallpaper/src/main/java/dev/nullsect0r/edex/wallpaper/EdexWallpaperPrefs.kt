@@ -15,6 +15,7 @@ object EdexWallpaperPrefs {
     const val KEY_BG = "bg"
     const val KEY_ACCENT = "accent"
     const val KEY_PICTURE = "picture"
+    const val KEY_VIDEO = "video"
 
     fun prefs(context: Context): SharedPreferences =
         context.applicationContext.getSharedPreferences(FILE, Context.MODE_PRIVATE)
@@ -30,6 +31,13 @@ object EdexWallpaperPrefs {
     fun setPicture(context: Context, uri: Uri) {
         context.contentResolver.takePersistableUriPermission(uri, Intent.FLAG_GRANT_READ_URI_PERMISSION)
         prefs(context).edit().putString(KEY_PICTURE, uri.toString()).putString(KEY_SCENE, Scene.Picture.name).apply()
+    }
+
+    fun video(context: Context): Uri? = prefs(context).getString(KEY_VIDEO, null)?.let(Uri::parse)
+
+    fun setVideo(context: Context, uri: Uri) {
+        context.contentResolver.takePersistableUriPermission(uri, Intent.FLAG_GRANT_READ_URI_PERMISSION)
+        prefs(context).edit().putString(KEY_VIDEO, uri.toString()).putString(KEY_SCENE, Scene.Video.name).apply()
     }
 
     /** Called by the launcher whenever its theme colours change (ARGB ints). */
