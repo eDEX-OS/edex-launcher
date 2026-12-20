@@ -39,11 +39,11 @@ class LinkSettings private constructor(context: Context) {
     }
 
     /** The laptop offer from the last scanned QR code (pairing itself waits for PROTOCOL v1). */
-    private val _offer = MutableStateFlow(prefs.getString("offer", null)?.let { PairOffer.parse(it) })
-    val offer: StateFlow<PairOffer?> = _offer
+    private val _offer = MutableStateFlow(prefs.getString("offer", null)?.let { dev.nullsect0r.edex.link.proto.PairUri.parse(it) })
+    val offer: StateFlow<dev.nullsect0r.edex.link.proto.PairUri?> = _offer
 
-    fun setOffer(o: PairOffer?) {
-        prefs.edit().putString("offer", o?.raw).apply()
+    fun setOffer(o: dev.nullsect0r.edex.link.proto.PairUri?) {
+        prefs.edit().putString("offer", o?.toUri()).apply()
         _offer.value = o
     }
 

@@ -44,7 +44,7 @@ import dev.nullsect0r.edex.link.LinkFeature
 import dev.nullsect0r.edex.link.LinkPermissions
 import dev.nullsect0r.edex.link.LinkService
 import dev.nullsect0r.edex.link.LinkSettings
-import dev.nullsect0r.edex.link.PairOffer
+import dev.nullsect0r.edex.link.proto.PairUri as PairOffer
 import dev.nullsect0r.edex.link.SpecialAccess
 
 @kotlinx.serialization.Serializable
@@ -157,7 +157,7 @@ fun LinkSettingsScreen() {
                     summary = offer?.let { o ->
                         listOfNotNull(
                             o.hosts.takeIf { it.isNotEmpty() }?.joinToString(", ")?.let { "$it:${o.port}" },
-                            o.bluetooth?.let { "Bluetooth $it" },
+                            o.bt?.let { "Bluetooth $it" },
                             o.relay?.let { "relay" },
                         ).joinToString(" · ") + "\nPairing, the connection and status arrive with eDEX Link protocol v1."
                     } ?: "On the laptop, open eDEX → PHONE → Pair, then scan the code shown there.",
@@ -182,7 +182,7 @@ fun LinkSettingsScreen() {
                         else LinkCompanion.associations(context).takeIf { it.isNotEmpty() }?.let { "Associated: " + it.joinToString() }
                             ?: "Lets Android wake eDEX Link when the laptop is in range",
                         onClick = {
-                            LinkCompanion.associate(activity, offer?.bluetooth,
+                            LinkCompanion.associate(activity, offer?.bt,
                                 onChooser = { companionDialog.launch(IntentSenderRequest.Builder(it).build()) },
                                 onResult = { _, err -> message = err ?: "Laptop associated." })
                         },
