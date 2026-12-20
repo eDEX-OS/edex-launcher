@@ -19,4 +19,8 @@
     <string name="edex_bg_apply">Use as wallpaper</string>
     <string name="edex_bg_active">Active. Tinted with the current theme</string>
     <string name="edex_bg_inactive">Not active. Tap to preview and set</string>
+    <string name="edex_icon_pack_none">None installed. Tap to find icon packs</string>
+    <string name="edex_icon_pack_system">System icons (%1$d packs available)</string>
+    <string name="edex_icon_tint">Tint icons with theme</string>
+    <string name="edex_icon_tint_summary">Show every icon as a monochrome glyph in the accent colour</string>
 </resources>

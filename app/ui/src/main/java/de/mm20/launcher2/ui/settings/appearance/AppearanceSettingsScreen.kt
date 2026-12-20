@@ -45,7 +45,7 @@ fun AppearanceSettingsScreen() {
     }
 
     PreferenceScreen(title = stringResource(id = R.string.preference_screen_appearance)) {
-        item { PreferenceCategory { de.mm20.launcher2.ui.edex.EdexLookPreferences(); de.mm20.launcher2.ui.edex.EdexBackgroundPreferences() } } // eDEX
+        item { PreferenceCategory { de.mm20.launcher2.ui.edex.EdexLookPreferences(); de.mm20.launcher2.ui.edex.EdexBackgroundPreferences(); de.mm20.launcher2.ui.edex.EdexIconPreferences() } } // eDEX
         item {
             PreferenceCategory {
                 val theme by viewModel.colorScheme.collectAsState()

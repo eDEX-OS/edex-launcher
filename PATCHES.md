@@ -8,7 +8,7 @@ All new code lives in `edex/*` modules. Every touched upstream file is listed he
 | `app/app/build.gradle.kts` | applicationId `dev.nullsect0r.edexlauncher`; dropped `.release` suffix; versionName | M0 rename (code namespace `de.mm20.launcher2` intentionally unchanged to keep merges cheap) |
 | `app/ui/src/{debug,nightly,release}/res/xml/shortcuts.xml` | targetPackage | follow applicationId |
 | `core/base/src/*/res/values/strings.xml` | `app_name` | branding |
-| `core/base/src/*/res/mipmap-anydpi-v26/ic_launcher.xml`, `values/ic_launcher_background.xml`, `drawable/ic_edex_foreground.xml` | eDEX adaptive icon | branding |
+| `core/base/src/*/res/mipmap-anydpi-v26/ic_launcher.xml`, `values/ic_launcher_background.xml`, `drawable/ic_edex_foreground.xml` , `drawable/ic_launcher_monochrome.xml` | eDEX adaptive + monochrome icon | branding |
 | `readme.md`, `LICENSE.txt`→see `LICENSE`, `LICENSES/` | licence layout | AGPL project / GPL upstream files |
 | `.github/workflows/{build-nightly,deploy-docs,trigger-fdroid-repo-rebuild}.yml` | removed | upstream-specific secrets/hosting; replaced by `edex-build.yml` |
 | `data/themes/.../colors/ColorsRepository.kt` | built-in list + lookup include `EdexColors` (2 lines) | M1 eDEX palettes (new: `EdexColors.kt`, generated `EdexPalettes.kt`) |
@@ -17,3 +17,4 @@ All new code lives in `edex/*` modules. Every touched upstream file is listed he
 | `app/ui/.../settings/appearance/AppearanceSettingsScreen.kt` | Look preference at top (1 line) | M1 looks UI (new: `ui/edex/EdexLookPreference.kt`, `res/values/edex_strings.xml`) |
 | `settings.gradle.kts`, `app/ui/build.gradle.kts` | include/depend on `:edex:wallpaper` | M2 live backgrounds module |
 | `app/ui/.../launcher/scaffold/LauncherScaffold.kt` | `LaunchedEffect` feeding scaffold drag offset to `EdexParallax` (wallpaper offsets) | M2 gesture parallax |
+| `docs/docs/user-guide/customization/themed-icons.md` | dropped one named icon-pack example | product rule: general icon-pack support only, no specific pack named |

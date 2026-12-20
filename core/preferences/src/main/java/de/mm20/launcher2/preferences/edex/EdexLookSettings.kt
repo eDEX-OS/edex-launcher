@@ -53,6 +53,8 @@ fun EdexLook.applyTo(s: LauncherSettingsData): LauncherSettingsData {
     val edexColors = if (isEdexPalette(s.uiColorsId)) s.uiColorsId else Ids.EdexBlue
     return when (this) {
         EdexLook.Hybrid -> s.copy(
+            iconsThemed = true,
+            iconsForceThemed = false,
             uiColorScheme = ColorScheme.Dark,
             uiColorsId = edexColors,
             uiTypographyId = Ids.Default,
@@ -76,6 +78,8 @@ fun EdexLook.applyTo(s: LauncherSettingsData): LauncherSettingsData {
         )
 
         EdexLook.Classic -> s.copy(
+            iconsThemed = true,
+            iconsForceThemed = true,
             uiColorScheme = ColorScheme.Dark,
             uiColorsId = edexColors,
             uiTypographyId = Ids.FontMono,
@@ -101,6 +105,8 @@ fun EdexLook.applyTo(s: LauncherSettingsData): LauncherSettingsData {
         )
 
         EdexLook.Modern -> s.copy(
+            iconsThemed = false,
+            iconsForceThemed = false,
             uiColorScheme = ColorScheme.System,
             uiColorsId = Ids.Default,
             uiTypographyId = Ids.Default,
@@ -124,6 +130,8 @@ fun EdexLook.applyTo(s: LauncherSettingsData): LauncherSettingsData {
         )
 
         EdexLook.Minimal -> s.copy(
+            iconsThemed = true,
+            iconsForceThemed = false,
             uiColorScheme = ColorScheme.Dark,
             uiColorsId = edexColors,
             uiTypographyId = Ids.FontSystem,
@@ -146,6 +154,8 @@ fun EdexLook.applyTo(s: LauncherSettingsData): LauncherSettingsData {
         )
 
         EdexLook.Stock -> s.copy(
+            iconsThemed = stock.iconsThemed,
+            iconsForceThemed = stock.iconsForceThemed,
             uiColorScheme = stock.uiColorScheme,
             uiColorsId = stock.uiColorsId,
             uiTypographyId = stock.uiTypographyId,
