@@ -30,3 +30,7 @@ All new code lives in `edex/*` modules. Every touched upstream file is listed he
 | `app/ui/src/main/AndroidManifest.xml` | `AetherisChatActivity` (fallback sheet) | 0.1.3 |
 | `app/ui/.../launcher/widgets/clock/ClockWidget.kt` | `AetherisStatusCard` in the free space between clock and dock | 0.1.4 status widget |
 | `app/ui/.../settings/homescreen/HomescreenSettingsScreen.kt` | "Aetheris status widget" toggle (1 line) | 0.1.4 |
+| `settings.gradle.kts`, `app/ui/build.gradle.kts` | include/depend on `:edex:link` | eDEX Link (phone side) |
+| `app/ui/.../settings/SettingsActivity.kt` | `LinkSettingsRoute` entry + `edex_link` start route | eDEX Link settings page |
+| `app/ui/.../settings/integrations/IntegrationsSettingsScreen.kt` | eDEX Link entry (1 line) | eDEX Link |
+| `app/app/src/default/AndroidManifest.xml` (new) | SMS permissions, GitHub (default) flavour only | eDEX Link SMS-database fallback |
