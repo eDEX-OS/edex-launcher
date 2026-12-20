@@ -1,8 +1,13 @@
 <?xml version="1.0" encoding="utf-8"?>
 <!-- SPDX-License-Identifier: AGPL-3.0-or-later
-     eDEX: the Google Play build drops permissions Play restricts. File search then uses MediaStore only. -->
+     eDEX: the Google Play build drops permissions Play restricts (incl. INTERACT_ACROSS_PROFILES, enterprise-only). File search then uses MediaStore only. -->
 <manifest xmlns:android="http://schemas.android.com/apk/res/android"
     xmlns:tools="http://schemas.android.com/tools">
     <uses-permission android:name="android.permission.MANAGE_EXTERNAL_STORAGE" tools:node="remove" />
     <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" tools:node="remove" />
+    <uses-permission android:name="android.permission.INTERACT_ACROSS_PROFILES" tools:node="remove" />
+    <application>
+        <!-- Play: no accessibility service (gesture lock/recents/notifications fall back or are unavailable). -->
+        <service android:name="de.mm20.launcher2.globalactions.LauncherAccessibilityService" tools:node="remove" />
+    </application>
 </manifest>

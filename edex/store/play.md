@@ -8,7 +8,8 @@ not recruit testers** (PLAN M5). Uploads happen only after Ari says so.
   → `app/app/build/outputs/bundle/playRelease/app-play-release.aab`.
 - Upload key: `~/.android/keys/edex-launcher-upload.jks` (alias `edex-upload`, RSA 4096, local only, never
   committed). Enrol in Play App Signing; this key is only the upload key (resettable via Play support).
-- `versionCode` = X·10000 + Y·100 + Z (`VERSION_CODE_OVERRIDE` in CI); 0.1.0 = 100.
+- `versionCode` = X·10000 + Y·100 + Z (`VERSION_CODE_OVERRIDE` in CI); 0.1.0 = 100 (101 = the first AAB actually released; 100 was spent on a rejected upload).
+- QUERY_ALL_PACKAGES demo video: https://github.com/eDEX-OS/edex-launcher/releases/download/store-assets/edex-launcher-app-list-demo.mp4
 - The `play` flavour removes `MANAGE_EXTERNAL_STORAGE` and `REQUEST_INSTALL_PACKAGES`
   (`app/app/src/play/AndroidManifest.xml`). The GitHub/`default` build keeps them.
 
@@ -20,7 +21,8 @@ not recruit testers** (PLAN M5). Uploads happen only after Ari says so.
 | Contacts, calendar | Searched on the device when the user enables those search providers; never uploaded. |
 | `POST_NOTIFICATIONS` | Optional Aetheris notifications (off by default). |
 | `CALL_PHONE` | Calling a contact from search, only on the user's tap. |
-| Accessibility service | Upstream offers one for gestures (lock screen, recents). Declare it as optional or ship without it if review objects (PLAN risk). |
+| Accessibility service | Removed from the Play build (`app/app/src/play/AndroidManifest.xml`); gesture lock/recents need it, so those gestures are unavailable there. |
+| `INTERACT_ACROSS_PROFILES` | Removed from the Play build (enterprise-only permission). |
 | Notification listener | Media widget and badges, user-enabled. Declared in the app content form. |
 
 ## Data safety
