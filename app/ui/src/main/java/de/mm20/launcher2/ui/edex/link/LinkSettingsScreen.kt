@@ -33,6 +33,7 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LifecycleEventEffect
 import com.journeyapps.barcodescanner.ScanContract
 import com.journeyapps.barcodescanner.ScanOptions
+import kotlinx.coroutines.launch
 import de.mm20.launcher2.ui.base.BaseActivity
 import de.mm20.launcher2.ui.component.preferences.Preference
 import de.mm20.launcher2.ui.component.preferences.PreferenceCategory
@@ -78,6 +79,31 @@ fun LinkSettingsScreen() {
     var step by remember { mutableStateOf<Step?>(null) }
     var message by remember { mutableStateOf<String?>(null) }
     var enterLink by remember { mutableStateOf(false) }
+    val scope = androidx.compose.runtime.rememberCoroutineScope()
+    val store = remember { dev.nullsect0r.edex.link.net.LinkStore.get(context) }
+    val peer by store.peer.collectAsState()
+    val linkState by dev.nullsect0r.edex.link.LinkRuntime.state.collectAsState()
+    var pairing by remember { mutableStateOf<String?>(null) } // null = idle; "" = connecting; else SAS
+    var pairingLink by remember { mutableStateOf("") }
+    var confirmUnpair by remember { mutableStateOf(false) }
+
+    fun startPairing(o: PairOffer) {
+        pairing = ""
+        scope.launch {
+            try {
+                val name = dev.nullsect0r.edex.link.net.LinkPairing.pair(context, o) { link, sas ->
+                    pairingLink = link; pairing = sas
+                }
+                settings.setOffer(null)
+                LinkService.start(context)
+                message = "Paired with $name. Next, allow eDEX Link to wake when the laptop is nearby (Associate laptop)."
+            } catch (e: dev.nullsect0r.edex.link.net.PairingException) {
+                message = e.message
+            } catch (e: Exception) {
+                message = "Pairing failed: ${e.message}"
+            } finally { pairing = null }
+        }
+    }
     // Bumped on resume so permission states re-read after the user comes back from system settings.
     var refresh by remember { mutableIntStateOf(0) }
     LifecycleEventEffect(Lifecycle.Event.ON_RESUME) { refresh++ }
@@ -92,7 +118,7 @@ fun LinkSettingsScreen() {
         val text = r.contents ?: return@rememberLauncherForActivityResult
         val o = PairOffer.parse(text)
         if (o == null) message = "That isn't an eDEX Link pairing code."
-        else { settings.setOffer(o); message = "Laptop found. Pairing will finish once eDEX Link's protocol v1 is in this build." }
+        else { settings.setOffer(o); startPairing(o) }
     }
     val companionDialog = rememberLauncherForActivityResult(ActivityResultContracts.StartIntentSenderForResult()) { r ->
         if (r.resultCode == Activity.RESULT_OK) { message = "Laptop associated."; refresh++ }
@@ -122,6 +148,39 @@ fun LinkSettingsScreen() {
             dismissButton = { TextButton({ step = null }) { Text("Not now") } },
         )
     }
+    pairing?.let { sas ->
+        AlertDialog(
+            onDismissRequest = {},
+            title = { Text(if (sas.isEmpty()) "Connecting to the laptop…" else "Confirm on the laptop") },
+            text = {
+                if (sas.isEmpty()) Text("Looking for the laptop on Wi-Fi, Tailscale, then the relay.")
+                else androidx.compose.foundation.layout.Column {
+                    Text("Check that the laptop shows the same number, then confirm there.")
+                    Text(sas.chunked(3).joinToString(" "), style = MaterialTheme.typography.displaySmall,
+                        modifier = Modifier.padding(top = 16.dp))
+                    Text("via " + LinkService.label(pairingLink), style = MaterialTheme.typography.labelMedium,
+                        modifier = Modifier.padding(top = 8.dp))
+                }
+            },
+            confirmButton = {},
+        )
+    }
+    if (confirmUnpair) AlertDialog(
+        onDismissRequest = { confirmUnpair = false },
+        title = { Text("Unpair laptop?") },
+        text = { Text("eDEX Link stops, the laptop is told, and the keys and Bluetooth association are removed. Pair again with a new code.") },
+        confirmButton = { androidx.compose.material3.Button({ confirmUnpair = false }) { Text("Cancel") } },
+        dismissButton = {
+            TextButton({
+                confirmUnpair = false
+                scope.launch {
+                    dev.nullsect0r.edex.link.LinkRuntime.unpair(context)
+                    LinkCompanion.disassociateAll(context)
+                    LinkService.stop(context)
+                }
+            }) { Text("Unpair", color = MaterialTheme.colorScheme.error) }
+        },
+    )
     if (enterLink) {
         var text by remember { mutableStateOf("") }
         AlertDialog(
@@ -136,8 +195,8 @@ fun LinkSettingsScreen() {
                     enterLink = false
                     val o = PairOffer.parse(text)
                     if (o == null) message = "That isn't an eDEX Link pairing link."
-                    else { settings.setOffer(o); message = "Laptop found. Pairing will finish once eDEX Link's protocol v1 is in this build." }
-                }) { Text("Use") }
+                    else { settings.setOffer(o); startPairing(o) }
+                }) { Text("Pair") }
             },
             dismissButton = { TextButton({ enterLink = false }) { Text("Cancel") } },
         )
@@ -152,17 +211,22 @@ fun LinkSettingsScreen() {
         item {
             PreferenceCategory(title = "Laptop") {
                 @Suppress("UNUSED_VARIABLE") val r = refresh
+                val p = peer
                 Preference(
-                    title = if (offer == null) "Not paired" else "Laptop found (pairing pending)",
-                    summary = offer?.let { o ->
-                        listOfNotNull(
-                            o.hosts.takeIf { it.isNotEmpty() }?.joinToString(", ")?.let { "$it:${o.port}" },
-                            o.bt?.let { "Bluetooth $it" },
-                            o.relay?.let { "relay" },
-                        ).joinToString(" · ") + "\nPairing, the connection and status arrive with eDEX Link protocol v1."
-                    } ?: "On the laptop, open eDEX → PHONE → Pair, then scan the code shown there.",
+                    title = when {
+                        p == null -> "Not paired"
+                        linkState is dev.nullsect0r.edex.link.net.LinkState.Connected ->
+                            "${p.name} · connected via " + LinkService.label((linkState as dev.nullsect0r.edex.link.net.LinkState.Connected).active)
+                        linkState is dev.nullsect0r.edex.link.net.LinkState.Connecting ->
+                            "${p.name} · connecting (" + LinkService.label((linkState as dev.nullsect0r.edex.link.net.LinkState.Connecting).link) + ")"
+                        else -> "${p.name} · offline"
+                    },
+                    summary = if (p == null) "On the laptop, open eDEX → PHONE → Pair, then scan the code shown there."
+                    else (linkState as? dev.nullsect0r.edex.link.net.LinkState.Connected)?.links?.takeIf { it.size > 1 }
+                        ?.let { "Links: " + it.joinToString { l -> LinkService.label(l) } }
+                        ?: if (running) "Reconnects on its own over Wi-Fi, Tailscale or the relay" else "Connection service stopped",
                 )
-                Preference(
+                if (p == null) Preference(
                     title = "Scan pairing code",
                     summary = "Uses the camera once; nothing is uploaded",
                     onClick = {
@@ -170,27 +234,24 @@ fun LinkSettingsScreen() {
                             .setPrompt("Scan the eDEX Link code on your laptop").setBeepEnabled(false).setOrientationLocked(false))
                     },
                 )
-                Preference(
+                if (p == null) Preference(
                     title = "Enter pairing link",
                     summary = "If the camera can't read the code, copy the edexlink:// link from eDEX instead",
                     onClick = { enterLink = true },
                 )
-                if (offer != null) {
+                if (p != null) {
                     Preference(
                         title = "Associate laptop (Bluetooth)",
                         summary = if (!LinkCompanion.supported(context)) "This phone has no companion device support"
                         else LinkCompanion.associations(context).takeIf { it.isNotEmpty() }?.let { "Associated: " + it.joinToString() }
                             ?: "Lets Android wake eDEX Link when the laptop is in range",
                         onClick = {
-                            LinkCompanion.associate(activity, offer?.bt,
+                            LinkCompanion.associate(activity, (offer?.bt ?: p.candidates?.let { c -> Regex("\"addr\":\"([^\"]+)\"").find(c)?.groupValues?.get(1) }),
                                 onChooser = { companionDialog.launch(IntentSenderRequest.Builder(it).build()) },
                                 onResult = { _, err -> message = err ?: "Laptop associated." })
                         },
                     )
-                    Preference(
-                        title = "Forget laptop",
-                        onClick = { settings.setOffer(null); LinkCompanion.disassociateAll(context); LinkService.stop(context); refresh++ },
-                    )
+                    Preference(title = "Unpair laptop", onClick = { confirmUnpair = true })
                 }
             }
         }
@@ -220,7 +281,7 @@ fun LinkSettingsScreen() {
                 Preference(
                     title = if (running) "Running" else "Stopped",
                     summary = serviceError?.let { "Couldn't start: $it" }
-                        ?: "Runs only while paired once pairing exists. Start it here to test the persistent notification.",
+                        ?: "Keeps the connection while paired, with a silent notification. Tap to start or stop.",
                     onClick = { if (running) LinkService.stop(context) else LinkService.start(context) },
                 )
             }

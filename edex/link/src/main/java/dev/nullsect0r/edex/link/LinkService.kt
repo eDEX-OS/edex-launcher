@@ -18,6 +18,8 @@ import androidx.core.app.ServiceCompat
 import androidx.core.content.ContextCompat
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.launch
 
 class LinkService : Service() {
     override fun onBind(intent: Intent?): IBinder? = null
@@ -33,6 +35,8 @@ class LinkService : Service() {
                 if (Build.VERSION.SDK_INT >= 29) ServiceInfo.FOREGROUND_SERVICE_TYPE_CONNECTED_DEVICE else 0,
             )
             _running.value = true
+            LinkRuntime.start(this)
+            watchState()
         } catch (e: Exception) {
             // Missing Bluetooth/nearby permission (Android 14+ requires one for connectedDevice) or
             // a background start that isn't allowed: report it to the settings page instead of crashing.
@@ -42,12 +46,41 @@ class LinkService : Service() {
         return START_STICKY
     }
 
+    private val scope = kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.SupervisorJob() + kotlinx.coroutines.Dispatchers.Main)
+    private var watching = false
+
+    /** Keeps the persistent notification in step with the connection state. */
+    private fun watchState() {
+        if (watching) return
+        watching = true
+        scope.launch {
+            LinkRuntime.state.collect { st ->
+                val text = when (st) {
+                    is dev.nullsect0r.edex.link.net.LinkState.Unpaired -> getString(R.string.link_status_unpaired)
+                    is dev.nullsect0r.edex.link.net.LinkState.Offline -> getString(R.string.link_status_waiting)
+                    is dev.nullsect0r.edex.link.net.LinkState.Connecting -> "Connecting (${label(st.link)})…"
+                    is dev.nullsect0r.edex.link.net.LinkState.Connected -> "Connected · " + label(st.active)
+                }
+                getSystemService(NotificationManager::class.java).notify(NOTIFICATION_ID, notification(this@LinkService, text))
+            }
+        }
+    }
+
     override fun onDestroy() {
+        scope.cancel()
+        LinkRuntime.stop()
         _running.value = false
         super.onDestroy()
     }
 
     companion object {
+        fun label(link: String) = when (link) { "lan" -> "Wi-Fi"; "bt" -> "Bluetooth"; "tailnet" -> "Tailscale"; "relay" -> "Relay"; "p2p" -> "Wi-Fi Direct"; else -> link }
+
+        /** Runs the service while paired (called when the launcher starts and after pairing). */
+        fun startIfPaired(context: Context) {
+            if (LinkRuntime.paired(context)) runCatching { start(context) }
+        }
+
         private const val CHANNEL = "edex_link"
         private const val NOTIFICATION_ID = 4782
         const val ACTION_STOP = "dev.nullsect0r.edex.link.STOP"

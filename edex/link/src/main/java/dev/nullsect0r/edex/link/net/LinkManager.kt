@@ -1,0 +1,208 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+// Keeps the session connected over the best available link (PROTOCOL §6): LAN, then tailnet, then the relay.
+// Re-evaluates on network changes; the laptop decides the active link with link.use.
+package dev.nullsect0r.edex.link.net
+
+import android.content.Context
+import android.net.ConnectivityManager
+import android.net.Network
+import android.net.NetworkCapabilities
+import android.net.nsd.NsdManager
+import android.net.nsd.NsdServiceInfo
+import android.os.Build
+import android.util.Log
+import dev.nullsect0r.edex.link.proto.Envelope
+import dev.nullsect0r.edex.link.proto.Link
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.isActive
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withTimeoutOrNull
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.jsonArray
+import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.jsonPrimitive
+import kotlinx.serialization.json.intOrNull
+
+/** What the settings page and the notification show. */
+sealed interface LinkState {
+    data object Unpaired : LinkState
+    data object Offline : LinkState
+    data class Connecting(val link: String) : LinkState
+    data class Connected(val active: String, val links: List<String>) : LinkState
+}
+
+class LinkManager(private val context: Context, private val onMessage: (Envelope) -> Unit) {
+    private val store = LinkStore.get(context)
+    private val identity = DeviceIdentity.get(context)
+    private val relay = RelayDialer(identity)
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    private val wake = Channel<Unit>(Channel.CONFLATED)
+    private val mdnsHosts = MutableStateFlow<List<Pair<String, Int>>>(emptyList())
+
+    private val _state = MutableStateFlow<LinkState>(if (store.peer.value == null) LinkState.Unpaired else LinkState.Offline)
+    val state: StateFlow<LinkState> = _state
+
+    val session = LinkSession(
+        store, identity,
+        phoneName = Build.MODEL ?: "Android phone",
+        appVersion = "edex-launcher " + runCatching { context.packageManager.getPackageInfo(context.packageName, 0).versionName }.getOrNull(),
+        onMessage = onMessage,
+        onUnpaired = { scope.launch { forget(notifyLaptop = false) } },
+        onLinksChanged = { publish(); wake.trySend(Unit) },
+    )
+
+    private fun publish() {
+        val a = session.active
+        _state.value = when {
+            store.peer.value == null -> LinkState.Unpaired
+            a != null && !a.isClosed -> LinkState.Connected(a.link, session.linkTypes)
+            else -> LinkState.Offline
+        }
+    }
+
+    private val netCallback = object : ConnectivityManager.NetworkCallback() {
+        override fun onAvailable(network: Network) { wake.trySend(Unit) }
+        override fun onLost(network: Network) { wake.trySend(Unit) }
+        override fun onCapabilitiesChanged(network: Network, caps: NetworkCapabilities) { wake.trySend(Unit) }
+    }
+
+    private var nsd: NsdManager.DiscoveryListener? = null
+
+    fun start() {
+        val cm = context.getSystemService(ConnectivityManager::class.java)
+        runCatching { cm.registerDefaultNetworkCallback(netCallback) }
+        startMdns()
+        scope.launch { loop() }
+        scope.launch { while (isActive) { delay(session.keepaliveS * 1000); session.keepalive() } }
+    }
+
+    fun stop() {
+        runCatching { context.getSystemService(ConnectivityManager::class.java).unregisterNetworkCallback(netCallback) }
+        stopMdns()
+        session.closeAll()
+        scope.cancel()
+    }
+
+    private fun startMdns() {
+        val nm = context.getSystemService(NsdManager::class.java) ?: return
+        val l = object : NsdManager.DiscoveryListener {
+            override fun onStartDiscoveryFailed(t: String?, e: Int) {}
+            override fun onStopDiscoveryFailed(t: String?, e: Int) {}
+            override fun onDiscoveryStarted(t: String?) {}
+            override fun onDiscoveryStopped(t: String?) {}
+            override fun onServiceLost(info: NsdServiceInfo?) {}
+            @Suppress("DEPRECATION")
+            override fun onServiceFound(info: NsdServiceInfo) {
+                nm.resolveService(info, object : NsdManager.ResolveListener {
+                    override fun onResolveFailed(i: NsdServiceInfo?, e: Int) {}
+                    override fun onServiceResolved(i: NsdServiceInfo) {
+                        val id = i.attributes["id"]?.toString(Charsets.UTF_8)
+                        val host = i.host?.hostAddress ?: return
+                        if (id != null && id != store.peer.value?.deviceId) return
+                        mdnsHosts.value = (listOf(host to i.port) + mdnsHosts.value).distinct().take(4)
+                        wake.trySend(Unit)
+                    }
+                })
+            }
+        }
+        runCatching { nm.discoverServices(Link.MDNS_TYPE, NsdManager.PROTOCOL_DNS_SD, l); nsd = l }
+    }
+
+    private fun stopMdns() {
+        nsd?.let { l -> runCatching { context.getSystemService(NsdManager::class.java)?.stopServiceDiscovery(l) } }
+        nsd = null
+    }
+
+    private data class Candidate(val link: String, val host: String, val port: Int)
+
+    private fun candidates(peer: Peer): Triple<List<Candidate>, List<Candidate>, String?> {
+        val c = peer.candidates?.let { runCatching { Link.json.parseToJsonElement(it).jsonObject }.getOrNull() }
+        fun list(key: String) = (c?.get(key) as? kotlinx.serialization.json.JsonArray)?.mapNotNull {
+            val o = it as? JsonObject ?: return@mapNotNull null
+            val h = o["host"]?.jsonPrimitive?.content ?: return@mapNotNull null
+            Candidate(key, h, o["port"]?.jsonPrimitive?.intOrNull ?: Link.PORT)
+        } ?: emptyList()
+        val qrHosts = peer.hosts.split(',').filter { it.isNotBlank() }
+        val isTailnet = { h: String -> h.startsWith("100.") || h.endsWith(".ts.net") }
+        val lan = mdnsHosts.value.map { Candidate("lan", it.first, it.second) } + list("lan") +
+            qrHosts.filterNot(isTailnet).map { Candidate("lan", it, peer.port) }
+        val tail = list("tailnet") + qrHosts.filter(isTailnet).map { Candidate("tailnet", it, peer.port) }
+        val relayUrl = (c?.get("relay") as? JsonObject)?.get("url")?.jsonPrimitive?.content ?: peer.relay
+        return Triple(lan.distinct(), tail.distinct(), relayUrl)
+    }
+
+    private fun vpnUp(): Boolean {
+        val cm = context.getSystemService(ConnectivityManager::class.java)
+        return cm.allNetworks.any { cm.getNetworkCapabilities(it)?.hasTransport(NetworkCapabilities.TRANSPORT_VPN) == true }
+    }
+
+    private fun disabled(): Set<String> = dev.nullsect0r.edex.link.LinkSettings.get(context).disabledTransports.value.map {
+        when (it) {
+            dev.nullsect0r.edex.link.LinkSettings.Transport.Lan -> "lan"
+            dev.nullsect0r.edex.link.LinkSettings.Transport.Tailnet -> "tailnet"
+            dev.nullsect0r.edex.link.LinkSettings.Transport.Relay -> "relay"
+            dev.nullsect0r.edex.link.LinkSettings.Transport.Bluetooth -> "bt"
+            dev.nullsect0r.edex.link.LinkSettings.Transport.WifiDirect -> "p2p"
+        }
+    }.toSet()
+
+    private val rank = mapOf("lan" to 0, "bt" to 0, "tailnet" to 1, "relay" to 2)
+
+    /** Tries to add the best missing link; backs off 1 s → 60 s, reset by network/presence events. */
+    private suspend fun loop() {
+        var backoff = 1000L
+        while (scope.isActive) {
+            val peer = store.peer.value
+            if (peer == null) { publish(); wake.receive(); continue }
+            val tls = LinkTls(identity, peer.fp)
+            val (lan, tail, relayUrl) = candidates(peer)
+            val off = disabled()
+            val activeRank = session.active?.let { rank[it.link] } ?: 99
+            var added = false
+            // LAN first, then tailnet, then the relay; only links better than the active one.
+            if (activeRank > 0 && "lan" !in off && !session.has("lan")) added = tryTcp(tls, lan)
+            if (!added && activeRank > 1 && "tailnet" !in off && !session.has("tailnet") && (tail.isNotEmpty() && (vpnUp() || lan.isEmpty())))
+                added = tryTcp(tls, tail)
+            if (!added && session.active == null && "relay" !in off && relayUrl != null && !session.has("relay")) {
+                _state.value = LinkState.Connecting("relay")
+                added = runCatching {
+                    if (!peer.relayRegistered) { relay.register(relayUrl, peer.pairId, peer.fp); store.setRelayRegistered(true) }
+                    session.attach(relay.connect(relayUrl, tls, peer.pairId, waitS = 20)); true
+                }.onFailure { Log.d("EdexLink", "relay: ${it.message}") }.getOrDefault(false)
+            }
+            publish()
+            if (added) backoff = 1000L
+            val healthy = session.active?.let { rank[it.link] == 0 } == true
+            val wait = if (healthy) 300_000L else if (added) 5_000L else backoff.also { backoff = (backoff * 2).coerceAtMost(60_000L) }
+            withTimeoutOrNull(wait) { wake.receive() }?.let { backoff = 1000L }
+        }
+    }
+
+    private fun tryTcp(tls: LinkTls, list: List<Candidate>): Boolean {
+        for (c in list) {
+            _state.value = LinkState.Connecting(c.link)
+            val ok = runCatching { session.attach(TcpDialer.dial(tls, c.link, c.host, c.port)); true }
+                .onFailure { Log.d("EdexLink", "${c.link} ${c.host}: ${it.message}") }.getOrDefault(false)
+            if (ok) return true
+        }
+        return false
+    }
+
+    /** Unpair: tell the laptop (reliable), drop the relay registration and every local trace. */
+    suspend fun forget(notifyLaptop: Boolean = true) {
+        val peer = store.peer.value
+        if (notifyLaptop) runCatching { session.send("pair.revoke", JsonObject(emptyMap())); delay(800) }
+        if (peer?.relay != null && peer.relayRegistered) runCatching { relay.unregister(peer.relay, peer.pairId) }
+        session.closeAll()
+        store.clear()
+        publish()
+    }
+}
