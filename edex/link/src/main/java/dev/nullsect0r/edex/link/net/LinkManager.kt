@@ -95,7 +95,6 @@ class LinkManager(
     private val netCallback = object : ConnectivityManager.NetworkCallback() {
         override fun onAvailable(network: Network) { wake.trySend(Unit) }
         override fun onLost(network: Network) { wake.trySend(Unit) }
-        override fun onCapabilitiesChanged(network: Network, caps: NetworkCapabilities) { wake.trySend(Unit) }
     }
 
     private var nsd: NsdManager.DiscoveryListener? = null
@@ -174,12 +173,21 @@ class LinkManager(
             Candidate(key, h, o["port"]?.jsonPrimitive?.intOrNull ?: Link.PORT)
         } ?: emptyList()
         val qrHosts = peer.hosts.split(',').filter { it.isNotBlank() }
-        val isTailnet = { h: String -> h.startsWith("100.") || h.endsWith(".ts.net") }
+        val isTailnet = ::isTailnetHost
         val lan = mdnsHosts.value.map { Candidate("lan", it.first, it.second) } + list("lan") +
             qrHosts.filterNot(isTailnet).map { Candidate("lan", it, peer.port) }
         val tail = list("tailnet") + qrHosts.filter(isTailnet).map { Candidate("tailnet", it, peer.port) }
         val relayUrl = (c?.get("relay") as? JsonObject)?.get("url")?.jsonPrimitive?.content ?: peer.relay
         return Triple(lan.distinct(), tail.distinct(), relayUrl)
+    }
+
+    /** Tailscale addresses: 100.64.0.0/10, fd7a:115c:a1e0::/48, MagicDNS *.ts.net. */
+    private fun isTailnetHost(h: String): Boolean {
+        val l = h.lowercase().trim('[', ']')
+        if (l.endsWith(".ts.net") || l.startsWith("fd7a:115c:a1e0:")) return true
+        val p = l.split('.'); if (p.size != 4) return false
+        val a = p[0].toIntOrNull(); val b = p[1].toIntOrNull()
+        return a == 100 && b != null && b in 64..127
     }
 
     private fun vpnUp(): Boolean {
@@ -226,19 +234,29 @@ class LinkManager(
             }
             // Wi-Fi Direct for bulk, once the laptop announced its address on the P2P group.
             if ("p2p" !in off && !session.has("p2p")) p2pCandidates(peer).takeIf { it.isNotEmpty() }?.let { added = tryTcp(tls, it) || added }
-            if (!added && activeRank > 1 && "tailnet" !in off && !session.has("tailnet") && (tail.isNotEmpty() && (vpnUp() || lan.isEmpty())))
+            if (!added && activeRank > 1 && "tailnet" !in off && !session.has("tailnet") && (tail.isNotEmpty() && (vpnUp() || !session.has("lan"))))
                 added = tryTcp(tls, tail)
             if (!added && session.active == null && "relay" !in off && relayUrl != null && !session.has("relay")) {
                 _state.value = LinkState.Connecting("relay")
                 added = runCatching {
-                    if (!peer.relayRegistered) { relay.register(relayUrl, peer.pairId, peer.fp); store.setRelayRegistered(true) }
+                    // The relay activates a pair only when both sides registered; join before that fails.
+                    if (!peer.relayRegistered) { if (relay.register(relayUrl, peer.pairId, peer.fp)) store.setRelayRegistered(true) else error("relay pair not active yet") }
                     session.attach(relay.connect(relayUrl, tls, peer.pairId, waitS = 20)); true
-                }.onFailure { Log.d("EdexLink", "relay: ${it.message}") }.getOrDefault(false)
+                }.onFailure {
+                    Log.d("EdexLink", "relay: ${it.message}")
+                    // The relay lost or never activated our registration: register again next time.
+                    if (it.message?.contains("not_registered") == true) store.setRelayRegistered(false)
+                }.getOrDefault(false)
             }
             publish()
             if (added) backoff = 1000L
-            val healthy = session.active?.let { rank[it.link] == 0 } == true
-            val wait = if (healthy) 300_000L else if (added) 5_000L else backoff.also { backoff = (backoff * 2).coerceAtMost(60_000L) }
+            // Connected on the best tier: idle. Connected on a worse tier: probe better links every 60 s.
+            val wait = when {
+                session.active?.let { rank[it.link] == 0 } == true -> 300_000L
+                session.active != null -> 60_000L
+                added -> 5_000L
+                else -> backoff.also { backoff = (backoff * 2).coerceAtMost(60_000L) }
+            }
             withTimeoutOrNull(wait) { wake.receive() }?.let { backoff = 1000L }
         }
     }

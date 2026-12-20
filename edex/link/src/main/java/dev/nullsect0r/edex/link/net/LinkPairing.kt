@@ -26,7 +26,7 @@ object LinkPairing {
     suspend fun pair(context: Context, uri: PairUri, onConnected: (link: String, sas: String) -> Unit): String = withContext(Dispatchers.IO) {
         val identity = DeviceIdentity.get(context)
         val tls = LinkTls(identity, uri.fp)
-        val isTailnet = { h: String -> h.startsWith("100.") || h.endsWith(".ts.net") }
+        val isTailnet = { h: String -> val l = h.lowercase(); l.endsWith(".ts.net") || l.startsWith("fd7a:115c:a1e0:") || Regex("""^100\.(6[4-9]|[7-9]\d|1[01]\d|12[0-7])\.""").containsMatchIn(l) }
         var conn: LinkConnection? = null
         var lastError: Exception? = null
         for (h in uri.hosts.sortedBy { if (isTailnet(it)) 1 else 0 }) {

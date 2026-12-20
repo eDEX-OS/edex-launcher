@@ -89,6 +89,7 @@ class RelayDialer(private val identity: DeviceIdentity) {
         val ws = http.newWebSocket(Request.Builder().url(url).build(), object : WebSocketListener() {
             override fun onOpen(webSocket: WebSocket, response: Response) { ready.offer(true) }
             override fun onMessage(webSocket: WebSocket, text: String) {
+                Log.d("EdexLinkRelay", "<- $text")
                 runCatching { Link.json.parseToJsonElement(text).jsonObject }.getOrNull()?.let { s.control.offer(it) }
             }
             override fun onMessage(webSocket: WebSocket, bytes: ByteString) { s.bytes.offer(bytes.toByteArray()) }
@@ -104,7 +105,7 @@ class RelayDialer(private val identity: DeviceIdentity) {
         return s
     }
 
-    private fun Socketish.sendJson(o: JsonObject) { if (!ws.send(o.toString())) throw IOException("relay closed") }
+    private fun Socketish.sendJson(o: JsonObject) { Log.d("EdexLinkRelay", "-> ${o.toString().take(200)}"); if (!ws.send(o.toString())) throw IOException("relay closed") }
 
     private fun Socketish.await(type: String, timeoutS: Long = 15): JsonObject {
         val deadline = System.currentTimeMillis() + timeoutS * 1000
@@ -160,13 +161,22 @@ class RelayDialer(private val identity: DeviceIdentity) {
         return conn
     }
 
-    /** Registers the pair (once, both sides must do it, §10.2). */
-    fun register(url: String, pairId: String, peerFp: String) {
+    /**
+     * Registers the pair (§10.2). Returns true once the relay reports it active (both sides registered);
+     * re-sends the registration for up to [waitS] seconds while the laptop's side is still missing.
+     */
+    fun register(url: String, pairId: String, peerFp: String, waitS: Long = 30): Boolean {
         val s = open(url)
         try {
             s.authenticate()
-            s.sendJson(buildJsonObject { put("t", JsonPrimitive("register")); put("pair_id", JsonPrimitive(pairId)); put("peer_fp", JsonPrimitive(peerFp)) })
-            s.await("registered")
+            val deadline = System.currentTimeMillis() + waitS * 1000
+            while (true) {
+                s.sendJson(buildJsonObject { put("t", JsonPrimitive("register")); put("pair_id", JsonPrimitive(pairId)); put("peer_fp", JsonPrimitive(peerFp)) })
+                val r = s.await("registered")
+                if (r["active"]?.jsonPrimitive?.content == "true") return true
+                if (System.currentTimeMillis() > deadline) return false
+                Thread.sleep(3000)
+            }
         } finally { s.close() }
     }
 
