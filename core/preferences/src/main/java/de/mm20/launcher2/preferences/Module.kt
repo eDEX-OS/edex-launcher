@@ -55,4 +55,5 @@ val preferencesModule = module {
     factory { LocaleSettings(get()) }
     factory { FeedSettings(get()) }
     single { de.mm20.launcher2.preferences.edex.EdexLookSettings(get(), androidContext()) }
+    factory<Backupable>(named<de.mm20.launcher2.preferences.edex.EdexLookSettings>()) { de.mm20.launcher2.preferences.edex.EdexLookBackup(get()) }
 }

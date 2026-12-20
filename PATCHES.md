@@ -34,3 +34,9 @@ All new code lives in `edex/*` modules. Every touched upstream file is listed he
 | `app/ui/.../settings/SettingsActivity.kt` | `LinkSettingsRoute` entry + `edex_link` start route | eDEX Link settings page |
 | `app/ui/.../settings/integrations/IntegrationsSettingsScreen.kt` | eDEX Link entry (1 line) | eDEX Link |
 | `app/app/src/default/AndroidManifest.xml` (new) | SMS permissions, GitHub (default) flavour only | eDEX Link SMS-database fallback |
+| `app/app/build.gradle.kts` (0.1.5) | `defaultImplementation` okhttp for the updater | GitHub-build self-updater (new: `app/app/src/default/java/dev/nullsect0r/edex/update/Updater.kt`, provider + receiver in `src/default/AndroidManifest.xml`) |
+| `app/ui/.../settings/about/AboutSettingsScreen.kt` | Updates section (1 line, shows only when a controller exists) | 0.1.5 updater |
+| `app/ui/.../settings/SettingsActivity.kt` | `edex_about` start route | update notification |
+| `app/ui/.../launcher/SharedLauncherActivity.kt` | `EdexUpdates.controller?.autoCheck()` | daily background check |
+| `app/ui/.../launcher/widgets/clock/ClockWidget.kt` (0.1.5) | clock column height measured; `StatusCardSlot` places the card | status widget position |
+| `core/preferences/.../Module.kt` (0.1.5) | `EdexLookBackup` registered as Backupable | eDEX settings in backups |

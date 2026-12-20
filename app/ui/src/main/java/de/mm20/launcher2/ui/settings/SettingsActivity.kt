@@ -418,6 +418,7 @@ class SettingsActivity : BaseActivity() {
             ROUTE_SEARCH_ACTIONS -> SearchActionsSettingsRoute
             ROUTE_HIDDEN_ITEMS -> HiddenItemsSettingsRoute
             de.mm20.launcher2.ui.edex.link.LINK_ROUTE -> de.mm20.launcher2.ui.edex.link.LinkSettingsRoute // eDEX Link
+            "edex_about" -> AboutSettingsRoute // eDEX: update notification
             ROUTE_CRASH_REPORT if (intent.hasExtra(EXTRA_CRASH_REPORT_PATH)) -> {
                 CrashReportRoute(intent.getStringExtra(EXTRA_CRASH_REPORT_PATH)!!)
             }

@@ -104,6 +104,7 @@ abstract class SharedLauncherActivity(
         ).ensureInitialized() // eDEX
         dev.nullsect0r.edex.aetheris.AetherisRuntime.start(this) // eDEX
         dev.nullsect0r.edex.link.LinkService.startIfPaired(this) // eDEX Link
+        de.mm20.launcher2.ui.edex.update.EdexUpdates.controller?.autoCheck(this) // eDEX (GitHub build only)
 
         if (savedInstanceState != null) {
             pauseOnHome = savedInstanceState.getBoolean("pauseOnHome")

@@ -44,6 +44,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
@@ -164,11 +165,13 @@ fun ClockWidget(
                         else -> Alignment.BottomCenter
                     }
                 ) {
+                    val edexClockHeight = remember { androidx.compose.runtime.mutableIntStateOf(0) } // eDEX
                     CompositionLocalProvider(
                         LocalContentColor provides contentColor
                     ) {
                         if (compact == false) {
                             Column(
+                                modifier = Modifier.onSizeChanged { edexClockHeight.intValue = it.height }, // eDEX
                                 horizontalAlignment = Alignment.CenterHorizontally,
                             ) {
                                 Box(
@@ -232,11 +235,13 @@ fun ClockWidget(
                             }
                         }
                     }
-                    // eDEX: Aetheris status card in the free space between the clock and the dock.
-                    if (fillScreenHeight && compact == false) de.mm20.launcher2.ui.edex.aetheris.AetherisStatusCard(
-                        Modifier.align(if (alignment == ClockWidgetAlignment.Center) Alignment.BottomCenter else Alignment.Center)
-                            .padding(bottom = if (alignment == ClockWidgetAlignment.Center) 24.dp else 0.dp)
-                    )
+                    // eDEX: Aetheris status card in the free space between the clock and the dock (position: Settings).
+                    if (fillScreenHeight && compact == false) with(de.mm20.launcher2.ui.edex.aetheris.StatusCardSlot) {
+                        Slot(
+                            clockAlignment = when (alignment) { ClockWidgetAlignment.Top -> 0; ClockWidgetAlignment.Center -> 1; else -> 2 },
+                            clockHeightPx = edexClockHeight.intValue,
+                        )
+                    }
                 }
                 val dockProvider by viewModel.dockProvider.collectAsState()
                 if (dockProvider != null) {

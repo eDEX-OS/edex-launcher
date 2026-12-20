@@ -1,10 +1,20 @@
 <?xml version="1.0" encoding="utf-8"?>
 <!-- SPDX-License-Identifier: AGPL-3.0-or-later
-     eDEX Link: the GitHub (default) build's SMS-database fallback for texts. Not in the Play build.
-     Asked at runtime only when "Texts from the phone's SMS database" is turned on. -->
+     GitHub (default) build only, not in the Play or F-Droid builds:
+     - the self-updater (Play and F-Droid update through their stores);
+     - eDEX Link's SMS-database fallback for texts, asked at runtime only when that feature is turned on. -->
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
+    <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
     <uses-permission android:name="android.permission.READ_SMS" />
     <uses-permission android:name="android.permission.SEND_SMS" />
     <uses-permission android:name="android.permission.RECEIVE_SMS" />
     <uses-feature android:name="android.hardware.telephony" android:required="false" />
+    <application>
+        <provider
+            android:name="dev.nullsect0r.edex.update.UpdaterInit"
+            android:authorities="${applicationId}.edex-updater"
+            android:exported="false"
+            android:initOrder="1" />
+        <receiver android:name="dev.nullsect0r.edex.update.UpdateInstallReceiver" android:exported="false" />
+    </application>
 </manifest>

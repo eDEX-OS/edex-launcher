@@ -245,6 +245,49 @@ class EdexLookSettings internal constructor(
     /** The Aetheris status card on the home screen (shown only while paired). */
     val aetherisStatusWidget: kotlinx.coroutines.flow.StateFlow<Boolean> = _statusWidget
 
+    private val _statusWidgetPosition = kotlinx.coroutines.flow.MutableStateFlow(prefs.getInt(KEY_STATUS_WIDGET_POS, 2))
+
+    /** Vertical position of the status card: 0 Top … 2 Middle (default) … 4 Bottom. */
+    val aetherisStatusWidgetPosition: kotlinx.coroutines.flow.StateFlow<Int> = _statusWidgetPosition
+
+    fun setAetherisStatusWidgetPosition(p: Int) {
+        val v = p.coerceIn(0, 4)
+        prefs.edit().putInt(KEY_STATUS_WIDGET_POS, v).apply()
+        _statusWidgetPosition.value = v
+    }
+
+    /** Backup: every eDEX look setting as JSON (the launcher's backup includes it, §edex_look.json). */
+    fun exportJson(): String = kotlinx.serialization.json.JsonObject(prefs.all.mapNotNull { (k, v) ->
+        when (v) {
+            is Boolean -> k to kotlinx.serialization.json.JsonPrimitive(v)
+            is Int -> k to kotlinx.serialization.json.JsonPrimitive(v)
+            is Long -> k to kotlinx.serialization.json.JsonPrimitive(v)
+            is Float -> k to kotlinx.serialization.json.JsonPrimitive(v)
+            is String -> k to kotlinx.serialization.json.JsonPrimitive(v)
+            else -> null
+        }
+    }.toMap() + ("_types" to kotlinx.serialization.json.JsonObject(prefs.all.mapValues { kotlinx.serialization.json.JsonPrimitive(it.value?.javaClass?.simpleName ?: "") }))).toString()
+
+    fun importJson(text: String) {
+        val o = kotlinx.serialization.json.Json.parseToJsonElement(text) as? kotlinx.serialization.json.JsonObject ?: return
+        val types = o["_types"] as? kotlinx.serialization.json.JsonObject
+        val e = prefs.edit().clear()
+        for ((k, v) in o) {
+            if (k == "_types" || v !is kotlinx.serialization.json.JsonPrimitive) continue
+            when ((types?.get(k) as? kotlinx.serialization.json.JsonPrimitive)?.content) {
+                "Boolean" -> e.putBoolean(k, v.content.toBoolean())
+                "Integer" -> e.putInt(k, v.content.toInt())
+                "Long" -> e.putLong(k, v.content.toLong())
+                "Float" -> e.putFloat(k, v.content.toFloat())
+                else -> e.putString(k, v.content)
+            }
+        }
+        e.commit()
+        _statusWidget.value = prefs.getBoolean(KEY_STATUS_WIDGET, true)
+        _statusWidgetPosition.value = prefs.getInt(KEY_STATUS_WIDGET_POS, 2)
+        _iconBackgroundOpacity.value = prefs.getFloat(KEY_ICON_BG, 1f)
+    }
+
     fun setAetherisStatusWidget(enabled: Boolean) {
         prefs.edit().putBoolean(KEY_STATUS_WIDGET, enabled).apply()
         _statusWidget.value = enabled
@@ -262,5 +305,6 @@ class EdexLookSettings internal constructor(
         const val KEY_INIT = "initialized"
         const val KEY_ICON_BG = "icon_bg_opacity"
         const val KEY_STATUS_WIDGET = "aetheris_status_widget"
+        const val KEY_STATUS_WIDGET_POS = "aetheris_status_widget_position"
     }
 }
