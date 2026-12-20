@@ -1,0 +1,125 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+// Background connection while the launcher process lives: device channel (notify requests) and,
+// if enabled, notifications for questions, milestones and Aetheris deliveries from the stream.
+package dev.nullsect0r.edex.aetheris
+
+import android.Manifest
+import android.app.NotificationChannel
+import android.app.NotificationManager
+import android.app.PendingIntent
+import android.content.Context
+import android.content.Intent
+import android.content.pm.PackageManager
+import android.util.Log
+import androidx.core.app.NotificationCompat
+import androidx.core.app.NotificationManagerCompat
+import androidx.core.content.ContextCompat
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.isActive
+import kotlinx.coroutines.launch
+import kotlinx.serialization.json.jsonObject
+
+object AetherisRuntime {
+    const val ACTION_CHAT = "dev.nullsect0r.edex.AETHERIS_CHAT"
+    const val EXTRA_QUERY = "query"
+    private const val TAG = "EdexAetheris"
+    private const val CHANNEL = "aetheris"
+
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    private var job: Job? = null
+
+    fun chatIntent(context: Context, query: String? = null): Intent =
+        Intent(ACTION_CHAT).setPackage(context.packageName)
+            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            .apply { if (query != null) putExtra(EXTRA_QUERY, query) }
+
+    /** Idempotent. Runs the loops whenever the launcher is paired. */
+    fun start(context: Context) {
+        if (job != null) return
+        val app = context.applicationContext
+        val store = AetherisStore.get(app)
+        job = scope.launch {
+            store.paired.collectLatest { paired ->
+                if (!paired) return@collectLatest
+                val client = AetherisClient.get(store)
+                runCatching { client.rotateIfDue() }.onFailure { Log.w(TAG, "rotate", it) }
+                launch { loop("channel") { client.channel("notify") { onChannel(app, client, it) } } }
+                launch { loop("stream") { if (store.notifications) client.stream(store.lastEventId.takeIf { it > 0 }) { onStream(app, store, it) } else delay(60_000) } }
+                launch { while (isActive) { AetherisWidget.refreshAll(app); delay(15 * 60_000L) } }
+            }
+        }
+    }
+
+    private suspend fun CoroutineScope.loop(name: String, block: suspend () -> Unit) {
+        var backoff = 2_000L
+        while (isActive) {
+            try {
+                block(); backoff = 2_000L
+            } catch (e: AetherisException) {
+                Log.w(TAG, "$name: ${e.status} ${e.message}")
+                if (e.status == 401 || e.status == 403) return
+            } catch (e: Exception) {
+                Log.w(TAG, "$name: ${e.message}")
+            }
+            delay(backoff)
+            backoff = (backoff * 2).coerceAtMost(120_000L)
+        }
+    }
+
+    private suspend fun onChannel(context: Context, client: AetherisClient, ev: SseEvent) {
+        if (ev.event != "request") return
+        val d = ev.data["data"]?.jsonObject ?: return
+        val rid = d.str("rid") ?: return
+        val action = d.str("action")
+        if (action == "notify") {
+            val args = d["args"]?.jsonObject
+            notify(context, rid.hashCode(), args?.str("title") ?: "Aetheris", args?.str("body") ?: "",
+                high = args?.str("urgency") == "high")
+            client.result(rid, "approved")
+        } else {
+            client.result(rid, "error", "eDEX Launcher only accepts notify requests")
+        }
+    }
+
+    private fun onStream(context: Context, store: AetherisStore, ev: SseEvent) {
+        ev.id?.let { store.lastEventId = it }
+        if (ev.id == null) return // live deltas
+        val d = ev.data["data"]?.jsonObject ?: return
+        val thread = ev.data.str("thread") ?: "main"
+        when (ev.data.str("kind")) {
+            "question" -> notify(context, (d.str("qid") ?: thread).hashCode(),
+                d.str("project") ?: "Aetheris", d.str("question") ?: "", high = true)
+            "notice" -> if (d.str("source") == "worker_note") notify(context, ev.id.hashCode(),
+                thread.removePrefix("project:"), d.str("text") ?: "", high = d.str("urgency") in setOf("urgent", "critical"))
+            "message" -> if (d.str("role") == "assistant" && d.str("urgency") != null && thread == "main")
+                notify(context, ev.id.hashCode(), store.instanceName, d.str("text") ?: "", high = false)
+        }
+    }
+
+    fun notify(context: Context, id: Int, title: String, body: String, high: Boolean) {
+        if (ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) !=
+            PackageManager.PERMISSION_GRANTED && android.os.Build.VERSION.SDK_INT >= 33) return
+        val nm = context.getSystemService(NotificationManager::class.java)
+        nm.createNotificationChannel(
+            NotificationChannel(CHANNEL, context.getString(R.string.aetheris_channel), NotificationManager.IMPORTANCE_DEFAULT)
+        )
+        val pi = PendingIntent.getActivity(
+            context, 0, chatIntent(context), PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
+        )
+        val n = NotificationCompat.Builder(context, CHANNEL)
+            .setSmallIcon(android.R.drawable.stat_notify_chat)
+            .setContentTitle(title)
+            .setContentText(body)
+            .setStyle(NotificationCompat.BigTextStyle().bigText(body))
+            .setPriority(if (high) NotificationCompat.PRIORITY_HIGH else NotificationCompat.PRIORITY_DEFAULT)
+            .setContentIntent(pi)
+            .setAutoCancel(true)
+            .build()
+        NotificationManagerCompat.from(context).notify(id, n)
+    }
+}

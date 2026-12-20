@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- SPDX-License-Identifier: AGPL-3.0-or-later -->
+<resources>
+    <string name="aetheris_widget_name">Aetheris status</string>
+    <string name="aetheris_widget_description">Agents working and weekly budget</string>
+    <string name="aetheris_channel">Aetheris</string>
+</resources>

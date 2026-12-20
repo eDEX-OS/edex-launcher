@@ -11,6 +11,27 @@
     <uses-sdk tools:overrideLibrary="com.kieronquinn.app.smartspacer.sdk,com.kieronquinn.app.smartspacer.sdk.client" />
 
     <application>
+        <!-- eDEX: Aetheris pairing + chat -->
+        <activity
+            android:name=".edex.aetheris.AetherisActivity"
+            android:exported="true"
+            android:label="Aetheris"
+            android:launchMode="singleTop"
+            android:taskAffinity="${applicationId}.aetheris"
+            android:theme="@style/Theme.AppCompat.DayNight.NoActionBar"
+            android:windowSoftInputMode="adjustResize">
+            <intent-filter>
+                <action android:name="dev.nullsect0r.edex.AETHERIS_CHAT" />
+                <category android:name="android.intent.category.DEFAULT" />
+            </intent-filter>
+            <intent-filter>
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <category android:name="android.intent.category.BROWSABLE" />
+                <data android:scheme="aetheris" android:host="pair" />
+            </intent-filter>
+        </activity>
+
 
         <activity
             android:name=".launcher.LauncherActivity"

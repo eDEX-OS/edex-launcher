@@ -1,0 +1,27 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- SPDX-License-Identifier: AGPL-3.0-or-later -->
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:id="@+id/aetheris_widget_root"
+    android:layout_width="match_parent"
+    android:layout_height="match_parent"
+    android:background="#CC070907"
+    android:gravity="center_vertical"
+    android:orientation="vertical"
+    android:padding="12dp">
+    <TextView
+        android:id="@+id/aetheris_widget_title"
+        android:layout_width="wrap_content"
+        android:layout_height="wrap_content"
+        android:fontFamily="monospace"
+        android:text="AETHERIS"
+        android:textColor="#00D4FF"
+        android:textSize="12sp" />
+    <TextView
+        android:id="@+id/aetheris_widget_line"
+        android:layout_width="wrap_content"
+        android:layout_height="wrap_content"
+        android:fontFamily="monospace"
+        android:text="…"
+        android:textColor="#E3E8E6"
+        android:textSize="14sp" />
+</LinearLayout>

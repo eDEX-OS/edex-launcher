@@ -47,6 +47,7 @@ fun IntegrationsSettingsScreen() {
                         backStack.add(MediaIntegrationSettingsRoute)
                     }
                 )
+                de.mm20.launcher2.ui.edex.aetheris.AetherisPreference() // eDEX
                 if (FeatureFlags.feed) {
                     Preference(
                         title = stringResource(R.string.preference_feed_integration),

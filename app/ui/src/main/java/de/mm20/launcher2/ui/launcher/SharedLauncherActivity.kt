@@ -102,6 +102,7 @@ abstract class SharedLauncherActivity(
         org.koin.java.KoinJavaComponent.get<de.mm20.launcher2.preferences.edex.EdexLookSettings>(
             de.mm20.launcher2.preferences.edex.EdexLookSettings::class.java
         ).ensureInitialized() // eDEX
+        dev.nullsect0r.edex.aetheris.AetherisRuntime.start(this) // eDEX
 
         if (savedInstanceState != null) {
             pauseOnHome = savedInstanceState.getBoolean("pauseOnHome")
