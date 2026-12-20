@@ -15,6 +15,10 @@ import de.mm20.launcher2.icons.IconService
 import de.mm20.launcher2.preferences.ui.IconSettings
 import de.mm20.launcher2.ui.R
 import de.mm20.launcher2.ui.component.preferences.Preference
+import de.mm20.launcher2.ui.component.preferences.ListPreference
+import de.mm20.launcher2.ui.component.preferences.SliderPreference
+import de.mm20.launcher2.preferences.edex.EdexLookSettings
+import androidx.compose.material3.Text
 import de.mm20.launcher2.ui.component.preferences.SwitchPreference
 import de.mm20.launcher2.ui.locals.LocalBackStack
 import de.mm20.launcher2.ui.settings.icons.IconsSettingsRoute
@@ -52,6 +56,38 @@ fun EdexIconPreferences() {
             }
         },
     )
+    val look: EdexLookSettings = koinInject()
+    val bgOpacity by look.iconBackgroundOpacity.collectAsState()
+    val mode = when {
+        bgOpacity >= 0.999f -> 0
+        bgOpacity <= 0.001f -> 2
+        else -> 1
+    }
+    ListPreference(
+        title = stringResource(R.string.edex_icon_bg),
+        items = listOf(
+            stringResource(R.string.edex_icon_bg_shape) to 0,
+            stringResource(R.string.edex_icon_bg_translucent) to 1,
+            stringResource(R.string.edex_icon_bg_none) to 2,
+        ),
+        value = mode,
+        onValueChanged = {
+            look.setIconBackgroundOpacity(
+                when (it) { 0 -> 1f; 2 -> 0f; else -> if (mode == 1) bgOpacity else 0.4f }
+            )
+        },
+    )
+    if (mode == 1) {
+        SliderPreference(
+            title = stringResource(R.string.edex_icon_bg_opacity),
+            value = (bgOpacity * 100).toInt(),
+            min = 5,
+            max = 95,
+            step = 5,
+            onValueChanged = { look.setIconBackgroundOpacity(it / 100f) },
+            label = { Text("$it%") },
+        )
+    }
     SwitchPreference(
         title = stringResource(R.string.edex_icon_tint),
         summary = stringResource(R.string.edex_icon_tint_summary),

@@ -26,6 +26,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.compositionLocalOf
@@ -112,12 +113,17 @@ fun ShapedLauncherIcon(
 
     val defaultIconSize = LocalGridSettings.current.iconSize.dp
 
+    // eDEX: icon background opacity; without a background, themed glyphs use the accent colour.
+    val iconBgOpacity by org.koin.compose.koinInject<de.mm20.launcher2.preferences.edex.EdexLookSettings>()
+        .iconBackgroundOpacity.collectAsState()
     val renderSettings = LauncherIconRenderSettings(
         size = defaultIconSize.toPixels().toInt(),
-        fgThemeColor = MaterialTheme.colorScheme.onPrimaryContainer.toArgb(),
+        fgThemeColor = (if (iconBgOpacity < 0.5f) MaterialTheme.colorScheme.primary
+            else MaterialTheme.colorScheme.onPrimaryContainer).toArgb(),
         bgThemeColor = MaterialTheme.colorScheme.primaryContainer.toArgb(),
         fgTone = if (LocalDarkTheme.current) 90 else 10,
         bgTone = if (LocalDarkTheme.current) 30 else 90,
+        bgOpacity = iconBgOpacity,
     )
 
     var currentBitmap by remember {

@@ -214,6 +214,19 @@ class EdexLookSettings internal constructor(
 
     val chrome: Flow<EdexChrome> = look.map { it.chrome }.distinctUntilChanged()
 
+    private val _iconBackgroundOpacity = kotlinx.coroutines.flow.MutableStateFlow(
+        prefs.getFloat(KEY_ICON_BG, 1f)
+    )
+
+    /** Opacity of the shape behind app icons (dock, grid, search): 1 = shape, 0 = icon only. */
+    val iconBackgroundOpacity: kotlinx.coroutines.flow.StateFlow<Float> = _iconBackgroundOpacity
+
+    fun setIconBackgroundOpacity(value: Float) {
+        val v = value.coerceIn(0f, 1f)
+        prefs.edit().putFloat(KEY_ICON_BG, v).apply()
+        _iconBackgroundOpacity.value = v
+    }
+
     fun setLook(look: EdexLook) {
         prefs.edit().putString(KEY_LOOK, look.name).apply()
         dataStore.update { look.applyTo(it) }
@@ -232,5 +245,6 @@ class EdexLookSettings internal constructor(
     private companion object {
         const val KEY_LOOK = "look"
         const val KEY_INIT = "initialized"
+        const val KEY_ICON_BG = "icon_bg_opacity"
     }
 }

@@ -30,6 +30,8 @@ data class LauncherIconRenderSettings(
     val bgThemeColor: Int,
     val fgTone: Int,
     val bgTone: Int,
+    /** eDEX: opacity of the icon's background layer (1 = as designed, 0 = foreground only). */
+    val bgOpacity: Float = 1f,
 )
 
 data class StaticLauncherIcon(
@@ -61,21 +63,29 @@ data class StaticLauncherIcon(
                     Rect(0, 0, canvas.width, canvas.height), Paint().apply {
                         xfermode = PorterDuffXfermode(PorterDuff.Mode.CLEAR)
                     })
-                renderLayer(
-                    canvas,
-                    backgroundLayer,
-                    settings.bgThemeColor,
-                    settings.bgTone,
-                    settings.fgThemeColor,
-                    settings.bgThemeColor,
-                )
+                // eDEX: background drawn at bgOpacity; monochrome highlights fade with it.
+                val bgAlpha = (settings.bgOpacity.coerceIn(0f, 1f) * 255).roundToInt()
+                val bgColor = (settings.bgThemeColor and 0x00FFFFFF) or
+                    ((Color.alpha(settings.bgThemeColor) * bgAlpha / 255) shl 24)
+                if (bgAlpha > 0) {
+                    val layerSave = if (bgAlpha < 255) canvas.saveLayerAlpha(null, bgAlpha) else -1
+                    renderLayer(
+                        canvas,
+                        backgroundLayer,
+                        settings.bgThemeColor,
+                        settings.bgTone,
+                        settings.fgThemeColor,
+                        settings.bgThemeColor,
+                    )
+                    if (layerSave >= 0) canvas.restoreToCount(layerSave)
+                }
                 renderLayer(
                     canvas,
                     foregroundLayer,
                     settings.fgThemeColor,
                     settings.fgTone,
                     settings.fgThemeColor,
-                    settings.bgThemeColor,
+                    bgColor,
                 )
                 cachedBitmap = WeakReference(bmp)
                 cachedRenderSettings = settings

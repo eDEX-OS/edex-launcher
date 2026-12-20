@@ -23,3 +23,5 @@ All new code lives in `edex/*` modules. Every touched upstream file is listed he
 | `app/ui/.../settings/integrations/IntegrationsSettingsScreen.kt` | Aetheris entry (1 line) | M4 |
 | `app/ui/.../launcher/SharedLauncherActivity.kt` | `AetherisRuntime.start()` (1 line) | M4 channel/notifications while the launcher lives |
 | `app/app/build.gradle.kts` (M5) | `edex-release` signing from env, `play` flavour, versionCode scheme | Play closed test (new: `app/app/src/play/AndroidManifest.xml`, `edex/store/*`) |
+| `core/base/.../icons/LauncherIcon.kt` | `LauncherIconRenderSettings.bgOpacity`; background layer drawn at that opacity, monochrome highlights fade with it | Icon background setting (0.1.2) |
+| `app/ui/.../component/ShapedLauncherIcon.kt` | reads `EdexLookSettings.iconBackgroundOpacity`; themed glyphs use the accent colour below 50 % | Icon background setting (0.1.2) |

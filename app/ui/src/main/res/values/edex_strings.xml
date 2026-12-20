@@ -26,4 +26,9 @@
     <string name="edex_icon_pack_system">System icons (%1$d packs available)</string>
     <string name="edex_icon_tint">Tint icons with theme</string>
     <string name="edex_icon_tint_summary">Show every icon as a monochrome glyph in the accent colour</string>
+    <string name="edex_icon_bg">Icon background</string>
+    <string name="edex_icon_bg_shape">Shape</string>
+    <string name="edex_icon_bg_translucent">Translucent</string>
+    <string name="edex_icon_bg_none">None (icon only)</string>
+    <string name="edex_icon_bg_opacity">Icon background opacity</string>
 </resources>
