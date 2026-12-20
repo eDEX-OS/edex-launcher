@@ -1,6 +1,6 @@
 # PATCHES — changes to upstream Kvaesitso files
 
-Base: Kvaesitso v1.42.1 (`upstream` remote = https://github.com/MM2-0/Kvaesitso). Merge upstream release tags only.
+Base: Kvaesitso v1.42.2 (last merged upstream tag; started from v1.42.1) (`upstream` remote = https://github.com/MM2-0/Kvaesitso). Merge upstream release tags only.
 All new code lives in `edex/*` modules. Every touched upstream file is listed here with the reason.
 
 | File | Change | Why |
