@@ -1,0 +1,51 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- SPDX-License-Identifier: AGPL-3.0-or-later -->
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:id="@+id/link_widget_root"
+    android:layout_width="match_parent"
+    android:layout_height="match_parent"
+    android:background="#CC070907"
+    android:gravity="center_vertical"
+    android:orientation="horizontal"
+    android:padding="10dp">
+    <LinearLayout
+        android:layout_width="0dp"
+        android:layout_height="wrap_content"
+        android:layout_weight="1"
+        android:orientation="vertical">
+        <TextView
+            android:id="@+id/link_widget_title"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:fontFamily="monospace"
+            android:text="EDEX LINK"
+            android:textColor="#00D4FF"
+            android:textSize="12sp" />
+        <TextView
+            android:id="@+id/link_widget_state"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:fontFamily="monospace"
+            android:text="…"
+            android:textColor="#E3E8E6"
+            android:textSize="13sp" />
+    </LinearLayout>
+    <TextView
+        android:id="@+id/link_widget_clip"
+        android:layout_width="wrap_content"
+        android:layout_height="wrap_content"
+        android:padding="8dp"
+        android:fontFamily="monospace"
+        android:text="CLIP"
+        android:textColor="#00D4FF"
+        android:textSize="12sp" />
+    <TextView
+        android:id="@+id/link_widget_ring"
+        android:layout_width="wrap_content"
+        android:layout_height="wrap_content"
+        android:padding="8dp"
+        android:fontFamily="monospace"
+        android:text="RING"
+        android:textColor="#00D4FF"
+        android:textSize="12sp" />
+</LinearLayout>

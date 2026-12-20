@@ -44,6 +44,13 @@
             android:foregroundServiceType="connectedDevice" />
         <receiver android:name="dev.nullsect0r.edex.link.net.BlePresence$Receiver" android:exported="false" />
         <receiver android:name="dev.nullsect0r.edex.link.features.FindPhone$StopReceiver" android:exported="false" />
+        <receiver android:name="dev.nullsect0r.edex.link.LinkWidget" android:exported="false" android:label="@string/link_widget_name">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+                <action android:name="dev.nullsect0r.edex.link.RING_LAPTOP" />
+            </intent-filter>
+            <meta-data android:name="android.appwidget.provider" android:resource="@xml/link_widget" />
+        </receiver>
         <receiver android:name="dev.nullsect0r.edex.link.features.MediaBridge$ControlReceiver" android:exported="false" />
         <activity
             android:name="dev.nullsect0r.edex.link.ShareToLaptopActivity"

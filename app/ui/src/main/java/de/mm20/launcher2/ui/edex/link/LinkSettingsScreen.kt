@@ -15,6 +15,7 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.height
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -79,6 +80,7 @@ fun LinkSettingsScreen() {
     var step by remember { mutableStateOf<Step?>(null) }
     var message by remember { mutableStateOf<String?>(null) }
     var enterLink by remember { mutableStateOf(false) }
+    var pickApps by remember { mutableStateOf(false) }
     val scope = androidx.compose.runtime.rememberCoroutineScope()
     val store = remember { dev.nullsect0r.edex.link.net.LinkStore.get(context) }
     val peer by store.peer.collectAsState()
@@ -181,6 +183,34 @@ fun LinkSettingsScreen() {
             }) { Text("Unpair", color = MaterialTheme.colorScheme.error) }
         },
     )
+    if (pickApps) {
+        val blocked by settings.blockedApps.collectAsState()
+        val apps = remember {
+            val pm = context.packageManager
+            pm.queryIntentActivities(android.content.Intent(android.content.Intent.ACTION_MAIN).addCategory(android.content.Intent.CATEGORY_LAUNCHER), 0)
+                .map { it.activityInfo.packageName to it.loadLabel(pm).toString() }
+                .filter { it.first != context.packageName }.distinctBy { it.first }.sortedBy { it.second.lowercase() }
+        }
+        AlertDialog(
+            onDismissRequest = { pickApps = false },
+            title = { Text("Notifications on the laptop") },
+            text = {
+                androidx.compose.foundation.lazy.LazyColumn(Modifier.height(420.dp)) {
+                    items(apps.size) { i ->
+                        val (pkg, label) = apps[i]
+                        androidx.compose.foundation.layout.Row(
+                            Modifier.padding(vertical = 4.dp),
+                            verticalAlignment = androidx.compose.ui.Alignment.CenterVertically,
+                        ) {
+                            Text(label, modifier = Modifier.weight(1f))
+                            androidx.compose.material3.Switch(pkg !in blocked, { settings.setAppMirrored(pkg, it) })
+                        }
+                    }
+                }
+            },
+            confirmButton = { TextButton({ pickApps = false }) { Text("Done") } },
+        )
+    }
     if (enterLink) {
         var text by remember { mutableStateOf("") }
         AlertDialog(
@@ -283,6 +313,10 @@ fun LinkSettingsScreen() {
                         },
                     )
                     if (on && !ready) Preference(title = "Grant for ${f.title}", onClick = { step = nextStep(context, f) })
+                    if (f == LinkFeature.Notifications && on) Preference(
+                        title = "Choose apps", summary = "Every app is mirrored unless you switch it off here",
+                        onClick = { pickApps = true },
+                    )
                 }
             }
         }

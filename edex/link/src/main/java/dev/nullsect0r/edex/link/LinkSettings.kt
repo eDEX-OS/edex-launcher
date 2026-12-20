@@ -38,6 +38,16 @@ class LinkSettings private constructor(context: Context) {
         _disabled.value = next
     }
 
+    /** Apps whose notifications are NOT mirrored to the laptop (all others are). */
+    private val _blockedApps = MutableStateFlow(prefs.getStringSet("blocked_apps", emptySet()) ?: emptySet())
+    val blockedApps: StateFlow<Set<String>> = _blockedApps
+
+    fun setAppMirrored(pkg: String, mirrored: Boolean) {
+        val next = if (mirrored) _blockedApps.value - pkg else _blockedApps.value + pkg
+        prefs.edit().putStringSet("blocked_apps", next).apply()
+        _blockedApps.value = next
+    }
+
     /** The laptop offer from the last scanned QR code (pairing itself waits for PROTOCOL v1). */
     private val _offer = MutableStateFlow(prefs.getString("offer", null)?.let { dev.nullsect0r.edex.link.proto.PairUri.parse(it) })
     val offer: StateFlow<dev.nullsect0r.edex.link.proto.PairUri?> = _offer

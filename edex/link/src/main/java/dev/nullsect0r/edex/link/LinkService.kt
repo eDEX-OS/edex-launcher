@@ -62,6 +62,7 @@ class LinkService : Service() {
                     is dev.nullsect0r.edex.link.net.LinkState.Connected -> "Connected · " + label(st.active)
                 }
                 getSystemService(NotificationManager::class.java).notify(NOTIFICATION_ID, notification(this@LinkService, text))
+                runCatching { LinkWidget.refresh(this@LinkService, st) }
             }
         }
     }
