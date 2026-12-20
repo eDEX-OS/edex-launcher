@@ -11,5 +11,5 @@ location when the weather widget or place search is on; Wikipedia and web search
 search for; when you pair it with your own Aetheris server, the messages you send go to that server.
 All of this uses HTTPS and stops when you turn the feature off.
 
-Uninstalling the app deletes all its data. Questions: open an issue at
+Uninstalling the app deletes all its data. Questions: contact@aricummings.com, or open an issue at
 https://github.com/eDEX-OS/edex-launcher/issues.

@@ -2,7 +2,7 @@
 
 - **Package**: `dev.nullsect0r.edexlauncher` (Play build: `:app:app:bundlePlayRelease`, flavour `play`)
 - **Category**: Personalization · **Tags**: launcher, home screen
-- **Contact**: per the eDEX-OS developer account · **Website**: the unified eDEX site (M6)
+- **Contact (public)**: contact@aricummings.com (shared with the Aetheris, INIS and Lapboard listings; the account/tester address is never shown publicly) · **Website**: the unified eDEX site (M6)
 - **Privacy policy**: the eDEX site's privacy page (M6); until then the repo's `edex/store/privacy.md`
 
 ## Title (≤30)
