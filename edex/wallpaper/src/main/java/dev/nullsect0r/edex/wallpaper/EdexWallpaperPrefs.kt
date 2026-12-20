@@ -7,6 +7,8 @@ import android.content.Context
 import android.content.Intent
 import android.content.SharedPreferences
 import android.net.Uri
+import java.io.File
+import java.util.zip.ZipInputStream
 
 /** Shared state between the launcher UI and [EdexWallpaperService] (same process). */
 object EdexWallpaperPrefs {
@@ -38,6 +40,37 @@ object EdexWallpaperPrefs {
     fun setVideo(context: Context, uri: Uri) {
         context.contentResolver.takePersistableUriPermission(uri, Intent.FLAG_GRANT_READ_URI_PERMISSION)
         prefs(context).edit().putString(KEY_VIDEO, uri.toString()).putString(KEY_SCENE, Scene.Video.name).apply()
+    }
+
+    fun packDir(context: Context) = File(context.applicationContext.filesDir, "edex-pack")
+
+    /**
+     * Imports a depth wallpaper pack (".evopack.zip": manifest.json, flat.jpg, depth.png, …). Only the files
+     * the renderer needs are extracted; anything else in the zip is ignored.
+     */
+    fun importPack(context: Context, uri: Uri) {
+        val need = setOf("manifest.json", "flat.jpg", "depth.png")
+        val tmp = File(context.cacheDir, "pack-" + System.nanoTime()).apply { mkdirs() }
+        try {
+            context.contentResolver.openInputStream(uri)!!.use { input ->
+                ZipInputStream(input.buffered()).use { z ->
+                    while (true) {
+                        val e = z.nextEntry ?: break
+                        val name = e.name.substringAfterLast('/')
+                        if (e.isDirectory || name !in need) continue
+                        File(tmp, name).outputStream().use { z.copyTo(it) }
+                    }
+                }
+            }
+            require(need.all { File(tmp, it).exists() }) { "Not a wallpaper pack" }
+            val dst = packDir(context)
+            dst.deleteRecursively()
+            check(tmp.renameTo(dst))
+            prefs(context).edit().putString(KEY_SCENE, Scene.Pack.name)
+                .putLong("pack_stamp", System.currentTimeMillis()).apply()
+        } finally {
+            tmp.deleteRecursively()
+        }
     }
 
     /** Called by the launcher whenever its theme colours change (ARGB ints). */

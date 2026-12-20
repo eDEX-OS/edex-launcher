@@ -20,6 +20,9 @@ import de.mm20.launcher2.ui.component.preferences.ListPreference
 import de.mm20.launcher2.ui.component.preferences.Preference
 import dev.nullsect0r.edex.wallpaper.EdexWallpaperPrefs
 import dev.nullsect0r.edex.wallpaper.Scene
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 @Composable
 fun EdexBackgroundPreferences() {
@@ -42,6 +45,15 @@ fun EdexBackgroundPreferences() {
         }
     }
 
+    val scope = androidx.compose.runtime.rememberCoroutineScope()
+    val packPicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        if (uri != null) scope.launch {
+            val ok = withContext(Dispatchers.IO) { runCatching { EdexWallpaperPrefs.importPack(context, uri) }.isSuccess }
+            if (ok) scene = Scene.Pack
+            else android.widget.Toast.makeText(context, R.string.edex_bg_pack_invalid, android.widget.Toast.LENGTH_LONG).show()
+        }
+    }
+
     val names = mapOf(
         Scene.Grid to stringResource(R.string.edex_bg_grid),
         Scene.Rain to stringResource(R.string.edex_bg_rain),
@@ -49,6 +61,7 @@ fun EdexBackgroundPreferences() {
         Scene.Stars to stringResource(R.string.edex_bg_stars),
         Scene.Picture to stringResource(R.string.edex_bg_picture),
         Scene.Video to stringResource(R.string.edex_bg_video),
+        Scene.Pack to stringResource(R.string.edex_bg_pack),
     )
     ListPreference(
         title = stringResource(R.string.edex_bg),
@@ -57,6 +70,8 @@ fun EdexBackgroundPreferences() {
         onValueChanged = {
             if (it == Scene.Picture) {
                 picker.launch(arrayOf("image/*"))
+            } else if (it == Scene.Pack) {
+                packPicker.launch(arrayOf("application/zip", "application/octet-stream", "application/x-zip-compressed"))
             } else if (it == Scene.Video) {
                 videoPicker.launch(arrayOf("video/*"))
             } else {

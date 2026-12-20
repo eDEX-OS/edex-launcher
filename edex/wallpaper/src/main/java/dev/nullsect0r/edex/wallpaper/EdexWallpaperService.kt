@@ -33,6 +33,9 @@ class EdexWallpaperService : WallpaperService() {
         private var program: Program? = null
         private var texture = 0
         private var videoTex = 0
+        private var depthTex = 0
+        private var focus = 0.5f
+        private var maxd = 0.6f
         private var videoSt: SurfaceTexture? = null
         private var videoSurface: Surface? = null
         private var player: MediaPlayer? = null
@@ -118,6 +121,7 @@ class EdexWallpaperService : WallpaperService() {
             videoSurface?.release(); videoSurface = null
             videoSt?.release(); videoSt = null
             deleteTexture(videoTex); videoTex = 0
+            deleteTexture(depthTex); depthTex = 0
         }
 
         private fun rebuild() {
@@ -131,6 +135,7 @@ class EdexWallpaperService : WallpaperService() {
                 }
             }
             if (scene == Scene.Video && !startVideo()) scene = Scene.Grid
+            if (scene == Scene.Pack && !loadPack()) scene = Scene.Grid
             program = try {
                 Program(Scenes.VS, Scenes.fragment(scene))
             } catch (e: Exception) {
@@ -165,6 +170,21 @@ class EdexWallpaperService : WallpaperService() {
                 deleteTexture(videoTex); videoTex = 0
                 false
             }
+        }
+
+        private fun loadPack(): Boolean = try {
+            val dir = EdexWallpaperPrefs.packDir(this@EdexWallpaperService)
+            val m = org.json.JSONObject(java.io.File(dir, "manifest.json").readText())
+            focus = m.optDouble("focus", 0.5).toFloat()
+            maxd = m.optDouble("maxd", 0.6).toFloat()
+            val opts = android.graphics.BitmapFactory.Options().apply { inSampleSize = 1 }
+            val flat = android.graphics.BitmapFactory.decodeFile(java.io.File(dir, "flat.jpg").path, opts)!!
+            val depth = android.graphics.BitmapFactory.decodeFile(java.io.File(dir, "depth.png").path)!!
+            texture = uploadBitmap(flat); texW = flat.width.toFloat(); texH = flat.height.toFloat(); flat.recycle()
+            depthTex = uploadBitmap(depth); depth.recycle()
+            true
+        } catch (e: Exception) {
+            Log.w(TAG, "pack", e); false
         }
 
         private fun loadPicture(): Bitmap? {
@@ -208,6 +228,11 @@ class EdexWallpaperService : WallpaperService() {
             if (texture != 0) {
                 p.tex("uTex", 0, texture)
                 p.f2("uTexSize", texW, texH)
+                if (depthTex != 0) {
+                    p.tex("uDepth", 1, depthTex)
+                    p.f("uFocus", focus)
+                    p.f("uMaxd", maxd)
+                }
             }
             Quad.draw()
             core.swap(s)

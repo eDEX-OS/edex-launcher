@@ -3,7 +3,7 @@
 // uBg / uAccent (linear-ish RGB 0..1).
 package dev.nullsect0r.edex.wallpaper
 
-enum class Scene { Grid, Rain, Horizon, Stars, Picture, Video }
+enum class Scene { Grid, Rain, Horizon, Stars, Picture, Video, Pack }
 
 internal object Scenes {
     const val VS = """#version 300 es
@@ -178,6 +178,31 @@ void main() {
 }
 """
 
+    /** Depth pack (.evopack.zip): flat image displaced by its depth map for parallax around the focus depth. */
+    const val PACK = HEAD + """
+uniform sampler2D uTex;
+uniform sampler2D uDepth;
+uniform vec2 uTexSize;
+uniform float uFocus;
+uniform float uMaxd;
+void main() {
+    float sa = uRes.x / uRes.y;
+    float ta = uTexSize.x / uTexSize.y;
+    vec2 uv = vec2(vUv.x, 1.0 - vUv.y);
+    vec2 scale = sa < ta ? vec2(sa / ta, 1.0) : vec2(1.0, ta / sa);
+    scale *= 0.94; // headroom for displacement
+    uv = uv * scale + (1.0 - scale) * 0.5;
+    vec2 par = vec2(uPar, -uParY * 3.0) * 0.18 * (0.5 + uMaxd);
+    float d = texture(uDepth, uv).r;
+    vec2 p = uv + par * (d - uFocus);
+    d = texture(uDepth, p).r;
+    p = uv + par * (d - uFocus);
+    vec3 col = texture(uTex, p).rgb;
+    col = mix(col, col * (0.75 + 0.25 * uAccent), 0.25);
+    frag = vec4(col, 1.0);
+}
+"""
+
     fun fragment(scene: Scene): String = when (scene) {
         Scene.Grid -> GRID
         Scene.Rain -> RAIN
@@ -185,5 +210,6 @@ void main() {
         Scene.Stars -> STARS
         Scene.Picture -> PICTURE
         Scene.Video -> VIDEO
+        Scene.Pack -> PACK
     }
 }
