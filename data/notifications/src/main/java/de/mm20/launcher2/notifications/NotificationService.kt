@@ -71,6 +71,7 @@ class NotificationService : NotificationListenerService() {
     override fun onNotificationRemoved(sbn: StatusBarNotification) {
         super.onNotificationRemoved(sbn)
         notificationRepository.onNotificationRemoved(sbn.key)
+        runCatching { NotificationHooks.listener?.onRemoved(sbn) } // eDEX
     }
 
     override fun onNotificationPosted(sbn: StatusBarNotification, rankingMap: RankingMap) {
@@ -81,6 +82,7 @@ class NotificationService : NotificationListenerService() {
         val notification = Notification(sbn, ranking)
 
         notificationRepository.onNotificationPosted(notification)
+        runCatching { NotificationHooks.listener?.onPosted(sbn) } // eDEX
     }
 
     override fun onListenerDisconnected() {

@@ -37,7 +37,7 @@ object Link {
     const val KIND_BINARY: Byte = 0x42
 
     /** Features this phone build implements so far (announced in hello). */
-    val PHONE_FEATURES = listOf("status")
+    val PHONE_FEATURES = listOf("status", "notif", "clip", "files", "find", "media", "calls")
 
     val json = Json { ignoreUnknownKeys = true; explicitNulls = false }
 }

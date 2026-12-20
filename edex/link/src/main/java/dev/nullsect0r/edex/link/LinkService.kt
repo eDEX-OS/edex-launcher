@@ -120,6 +120,8 @@ class LinkService : Service() {
                 .setCategory(NotificationCompat.CATEGORY_SERVICE)
                 .setForegroundServiceBehavior(NotificationCompat.FOREGROUND_SERVICE_IMMEDIATE)
                 .setContentIntent(open)
+                .addAction(0, "Send clipboard", PendingIntent.getActivity(context, NOTIFICATION_ID + 1,
+                    Intent(context, SendClipboardActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK), PendingIntent.FLAG_IMMUTABLE))
                 .build()
         }
     }

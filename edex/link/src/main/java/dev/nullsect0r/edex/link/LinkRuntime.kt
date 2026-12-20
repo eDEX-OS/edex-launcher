@@ -14,6 +14,7 @@ import kotlinx.coroutines.flow.StateFlow
 object LinkRuntime {
     @Volatile private var manager: LinkManager? = null
     @Volatile private var status: LinkStatus? = null
+    @Volatile var features: dev.nullsect0r.edex.link.features.LinkFeatures? = null; private set
     private val idle = MutableStateFlow<LinkState>(LinkState.Offline)
 
     val state: StateFlow<LinkState> get() = manager?.state ?: idle
@@ -23,14 +24,25 @@ object LinkRuntime {
     @Synchronized fun start(context: Context) {
         if (manager != null) return
         val app = context.applicationContext
-        val m = LinkManager(app, ::onMessage)
+        lateinit var f: dev.nullsect0r.edex.link.features.LinkFeatures
+        val m = LinkManager(app,
+            onMessage = { f.onMessage(it) },
+            onBinary = { h, d -> f.onBinary(h, d) },
+            features = { f.announced() },
+            onReset = { f.onReset(); status?.resend() },
+            onLinks = { f.files.onLinksChanged() },
+        )
+        f = dev.nullsect0r.edex.link.features.LinkFeatures(app, m.session)
+        features = f
         manager = m
         m.start()
+        f.start()
         status = LinkStatus(app, m.session).also { it.start() }
     }
 
     @Synchronized fun stop() {
         status?.stop(); status = null
+        features?.stop(); features = null
         manager?.stop(); manager = null
     }
 
@@ -38,8 +50,5 @@ object LinkRuntime {
         manager?.forget() ?: run { LinkStore.get(context).clear() }
     }
 
-    /** Feature messages from the laptop. Features land milestone by milestone (M5–M7). */
-    private fun onMessage(env: Envelope) {
-        Log.d("EdexLink", "message ${env.t}")
-    }
+
 }

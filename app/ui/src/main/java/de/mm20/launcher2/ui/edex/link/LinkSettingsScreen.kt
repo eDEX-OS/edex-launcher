@@ -239,6 +239,12 @@ fun LinkSettingsScreen() {
                     summary = "If the camera can't read the code, copy the edexlink:// link from eDEX instead",
                     onClick = { enterLink = true },
                 )
+                if (p != null && linkState is dev.nullsect0r.edex.link.net.LinkState.Connected) {
+                    Preference(title = "Ring the laptop", summary = "Plays a sound on the laptop to find it",
+                        onClick = { dev.nullsect0r.edex.link.LinkRuntime.features?.find?.ringLaptop(true) })
+                    Preference(title = "Send clipboard to the laptop",
+                        onClick = { context.startActivity(android.content.Intent(context, dev.nullsect0r.edex.link.SendClipboardActivity::class.java)) })
+                }
                 if (p != null) {
                     Preference(
                         title = "Associate laptop (Bluetooth)",

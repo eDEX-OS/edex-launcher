@@ -39,7 +39,14 @@ sealed interface LinkState {
     data class Connected(val active: String, val links: List<String>) : LinkState
 }
 
-class LinkManager(private val context: Context, private val onMessage: (Envelope) -> Unit) {
+class LinkManager(
+    private val context: Context,
+    private val onMessage: (Envelope) -> Unit,
+    private val onBinary: (JsonObject, ByteArray) -> Unit = { _, _ -> },
+    private val features: () -> List<String> = { Link.PHONE_FEATURES },
+    private val onReset: () -> Unit = {},
+    private val onLinks: () -> Unit = {},
+) {
     private val store = LinkStore.get(context)
     private val identity = DeviceIdentity.get(context)
     private val relay = RelayDialer(identity)
@@ -56,8 +63,11 @@ class LinkManager(private val context: Context, private val onMessage: (Envelope
         appVersion = "edex-launcher " + runCatching { context.packageManager.getPackageInfo(context.packageName, 0).versionName }.getOrNull(),
         onMessage = onMessage,
         onUnpaired = { scope.launch { forget(notifyLaptop = false) } },
-        onLinksChanged = { publish(); wake.trySend(Unit) },
+        onLinksChanged = { publish(); wake.trySend(Unit); runCatching { onLinks() } },
         onControl = { _, env -> if (env.t == "link.p2p.offer") scope.launch { onP2pOffer(env.b) } },
+        onBinary = { h, d, _ -> onBinary(h, d) },
+        features = features,
+        onReset = onReset,
     )
 
     private suspend fun onP2pOffer(b: JsonObject) {

@@ -30,6 +30,12 @@ class LinkSession(
     private val onLinksChanged: () -> Unit,
     /** Control messages the manager handles (link.p2p.offer). */
     private val onControl: (LinkConnection, Envelope) -> Unit = { _, _ -> },
+    /** File chunks (binary frames, unsequenced, any link). */
+    private val onBinary: (JsonObject, ByteArray, String) -> Unit = { _, _, _ -> },
+    /** Features this phone offers in hello. */
+    private val features: () -> List<String> = { Link.PHONE_FEATURES },
+    /** Called after a session.reset (features re-send their state). */
+    private val onReset: () -> Unit = {},
 ) {
     private val links = ConcurrentHashMap<String, LinkConnection>()
     @Volatile var active: LinkConnection? = null; private set
@@ -47,7 +53,7 @@ class LinkSession(
             put("device_id", JsonPrimitive(identity.deviceId)); put("name", JsonPrimitive(phoneName))
             put("kind", JsonPrimitive("phone")); put("app", JsonPrimitive(appVersion)); put("link", JsonPrimitive(link))
             put("session", JsonPrimitive(st.session)); put("last_rx", JsonPrimitive(st.lastRx))
-            put("features", JsonArray(Link.PHONE_FEATURES.map { JsonPrimitive(it) }))
+            put("features", JsonArray(features().map { JsonPrimitive(it) }))
         })
     }
 
@@ -96,7 +102,8 @@ class LinkSession(
     }
 
     private fun onFrame(conn: LinkConnection, frame: Frame) {
-        val env = (frame as? Frame.Json)?.envelope ?: return // file chunks arrive with M6
+        if (frame is Frame.Binary) { runCatching { onBinary(frame.header, frame.data, conn.link) }; return }
+        val env = (frame as? Frame.Json)?.envelope ?: return
         env.ack?.let { store.acked(it) }
         if (env.reliable) {
             val st = store.state() ?: return
@@ -113,7 +120,7 @@ class LinkSession(
         }
         when (env.t) {
             "ping" -> sendControl("pong", env.b, conn)
-            "session.reset" -> env.b["session"]?.jsonPrimitive?.content?.let { store.resetSession(it) }
+            "session.reset" -> env.b["session"]?.jsonPrimitive?.content?.let { store.resetSession(it); onReset() }
             "link.use" -> env.b["link"]?.jsonPrimitive?.content?.let { l ->
                 links[l]?.takeIf { !it.isClosed }?.let { new ->
                     val old = active
@@ -174,6 +181,22 @@ class LinkSession(
     }
 
     fun has(link: String) = links[link]?.isClosed == false
+
+    /** Features both sides support (from the laptop's hello on the active link). */
+    fun peerSupports(feature: String): Boolean =
+        (active?.peerHello?.get("features") as? JsonArray)?.any { it.jsonPrimitive.content == feature } == true
+
+    private val bulkOrder = listOf("p2p", "lan", "tailnet", "relay", "bt")
+
+    /** The link a bulk chunk should take: the fastest authenticated one. */
+    fun bulkLink(): LinkConnection? = bulkOrder.firstNotNullOfOrNull { l -> links[l]?.takeIf { !it.isClosed } }
+
+    /** Sends a binary chunk frame on [on] (default: the fastest link). */
+    fun sendBinary(header: JsonObject, data: ByteArray, on: LinkConnection? = bulkLink()): Boolean {
+        val c = on ?: return false
+        return runCatching { c.sendBytes(dev.nullsect0r.edex.link.proto.FrameCodec.encodeBinary(header, data)) }
+            .onFailure { c.close() }.isSuccess
+    }
 
     fun closeLink(link: String) { links[link]?.close() }
 
