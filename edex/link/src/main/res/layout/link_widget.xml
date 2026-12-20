@@ -7,7 +7,8 @@
     android:background="#CC070907"
     android:gravity="center_vertical"
     android:orientation="horizontal"
-    android:padding="10dp">
+    android:paddingHorizontal="12dp"
+    android:paddingVertical="4dp">
     <LinearLayout
         android:layout_width="0dp"
         android:layout_height="wrap_content"
@@ -20,15 +21,17 @@
             android:fontFamily="monospace"
             android:text="EDEX LINK"
             android:textColor="#00D4FF"
-            android:textSize="12sp" />
+            android:textSize="10sp" />
         <TextView
             android:id="@+id/link_widget_state"
             android:layout_width="wrap_content"
             android:layout_height="wrap_content"
             android:fontFamily="monospace"
             android:text="…"
+            android:maxLines="1"
+            android:ellipsize="end"
             android:textColor="#E3E8E6"
-            android:textSize="13sp" />
+            android:textSize="12sp" />
     </LinearLayout>
     <TextView
         android:id="@+id/link_widget_clip"
