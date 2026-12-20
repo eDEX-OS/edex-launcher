@@ -106,6 +106,13 @@ class LinkManager(
         BlePresence.onSeen = { wake.trySend(Unit) }
         BlePresence.start(context)
         scope.launch { loop() }
+        // Switching a transport off under Advanced closes its link now (and on again wakes dialing).
+        scope.launch {
+            dev.nullsect0r.edex.link.LinkSettings.get(context).disabledTransports.collect {
+                disabled().forEach { l -> session.closeLink(l) }
+                wake.trySend(Unit)
+            }
+        }
         scope.launch { while (isActive) { delay(session.keepaliveS * 1000); session.keepalive() } }
     }
 

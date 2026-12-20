@@ -89,7 +89,6 @@ class RelayDialer(private val identity: DeviceIdentity) {
         val ws = http.newWebSocket(Request.Builder().url(url).build(), object : WebSocketListener() {
             override fun onOpen(webSocket: WebSocket, response: Response) { ready.offer(true) }
             override fun onMessage(webSocket: WebSocket, text: String) {
-                Log.d("EdexLinkRelay", "<- $text")
                 runCatching { Link.json.parseToJsonElement(text).jsonObject }.getOrNull()?.let { s.control.offer(it) }
             }
             override fun onMessage(webSocket: WebSocket, bytes: ByteString) { s.bytes.offer(bytes.toByteArray()) }
@@ -105,7 +104,7 @@ class RelayDialer(private val identity: DeviceIdentity) {
         return s
     }
 
-    private fun Socketish.sendJson(o: JsonObject) { Log.d("EdexLinkRelay", "-> ${o.toString().take(200)}"); if (!ws.send(o.toString())) throw IOException("relay closed") }
+    private fun Socketish.sendJson(o: JsonObject) { if (!ws.send(o.toString())) throw IOException("relay closed") }
 
     private fun Socketish.await(type: String, timeoutS: Long = 15): JsonObject {
         val deadline = System.currentTimeMillis() + timeoutS * 1000
