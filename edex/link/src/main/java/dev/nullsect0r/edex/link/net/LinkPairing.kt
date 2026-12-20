@@ -68,7 +68,7 @@ object LinkPairing {
                         name = b["name"]?.jsonPrimitive?.content ?: uri.name,
                         pairId = b["pair_id"]?.jsonPrimitive?.content ?: Crypto.pairId(uri.fp, identity.fingerprint),
                         relay = b["relay"]?.jsonPrimitive?.content ?: uri.relay,
-                        candidates = null,
+                        candidates = uri.bt?.let { """{"bt":{"addr":"$it"}}""" },
                         hosts = uri.hosts.joinToString(","),
                         port = uri.port,
                         relayRegistered = false,

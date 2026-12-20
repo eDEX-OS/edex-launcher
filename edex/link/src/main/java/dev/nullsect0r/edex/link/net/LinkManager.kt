@@ -57,7 +57,21 @@ class LinkManager(private val context: Context, private val onMessage: (Envelope
         onMessage = onMessage,
         onUnpaired = { scope.launch { forget(notifyLaptop = false) } },
         onLinksChanged = { publish(); wake.trySend(Unit) },
+        onControl = { _, env -> if (env.t == "link.p2p.offer") scope.launch { onP2pOffer(env.b) } },
     )
+
+    private suspend fun onP2pOffer(b: JsonObject) {
+        if ("p2p" in disabled() || b["mode"]?.jsonPrimitive?.content != "p2p") {
+            session.sendControl("link.p2p.result", kotlinx.serialization.json.buildJsonObject {
+                put("ok", kotlinx.serialization.json.JsonPrimitive(false)); put("error", kotlinx.serialization.json.JsonPrimitive("unsupported"))
+            }); return
+        }
+        val err = P2pLink.join(context, b)
+        session.sendControl("link.p2p.result", kotlinx.serialization.json.buildJsonObject {
+            put("ok", kotlinx.serialization.json.JsonPrimitive(err == null)); err?.let { put("error", kotlinx.serialization.json.JsonPrimitive(it)) }
+        })
+        wake.trySend(Unit)
+    }
 
     private fun publish() {
         val a = session.active
@@ -80,6 +94,8 @@ class LinkManager(private val context: Context, private val onMessage: (Envelope
         val cm = context.getSystemService(ConnectivityManager::class.java)
         runCatching { cm.registerDefaultNetworkCallback(netCallback) }
         startMdns()
+        BlePresence.onSeen = { wake.trySend(Unit) }
+        BlePresence.start(context)
         scope.launch { loop() }
         scope.launch { while (isActive) { delay(session.keepaliveS * 1000); session.keepalive() } }
     }
@@ -87,6 +103,8 @@ class LinkManager(private val context: Context, private val onMessage: (Envelope
     fun stop() {
         runCatching { context.getSystemService(ConnectivityManager::class.java).unregisterNetworkCallback(netCallback) }
         stopMdns()
+        BlePresence.onSeen = null
+        BlePresence.stop(context)
         session.closeAll()
         scope.cancel()
     }
@@ -122,6 +140,21 @@ class LinkManager(private val context: Context, private val onMessage: (Envelope
     }
 
     private data class Candidate(val link: String, val host: String, val port: Int)
+
+    private fun btAddress(peer: Peer): Pair<String, Int>? {
+        val c = peer.candidates?.let { runCatching { Link.json.parseToJsonElement(it).jsonObject }.getOrNull() } ?: return null
+        val bt = c["bt"] as? JsonObject ?: return null
+        val addr = bt["addr"]?.jsonPrimitive?.content ?: return null
+        return addr to (bt["psm"]?.jsonPrimitive?.intOrNull ?: 0)
+    }
+
+    private fun p2pCandidates(peer: Peer): List<Candidate> {
+        val c = peer.candidates?.let { runCatching { Link.json.parseToJsonElement(it).jsonObject }.getOrNull() } ?: return emptyList()
+        return (c["p2p"] as? kotlinx.serialization.json.JsonArray)?.mapNotNull {
+            val o = it as? JsonObject ?: return@mapNotNull null
+            Candidate("p2p", o["host"]?.jsonPrimitive?.content ?: return@mapNotNull null, o["port"]?.jsonPrimitive?.intOrNull ?: Link.PORT)
+        } ?: emptyList()
+    }
 
     private fun candidates(peer: Peer): Triple<List<Candidate>, List<Candidate>, String?> {
         val c = peer.candidates?.let { runCatching { Link.json.parseToJsonElement(it).jsonObject }.getOrNull() }
@@ -169,6 +202,20 @@ class LinkManager(private val context: Context, private val onMessage: (Envelope
             var added = false
             // LAN first, then tailnet, then the relay; only links better than the active one.
             if (activeRank > 0 && "lan" !in off && !session.has("lan")) added = tryTcp(tls, lan)
+            // Bluetooth rides along with LAN as hot standby (or carries the session alone): dialled when the
+            // laptop was seen over BLE in the last 10 min, or when there is no LAN link.
+            val bt = btAddress(peer)
+            val seenRecently = System.currentTimeMillis() - BlePresence.lastSeen < 600_000
+            if ("bt" !in off && bt != null && !session.has("bt") && BtLink.available(context) && (seenRecently || !session.has("lan"))) {
+                _state.value = LinkState.Connecting("bt")
+                val ok = runCatching { session.attach(BtLink.dial(context, tls, bt.first, bt.second)); true }
+                    .onFailure { Log.d("EdexLink", "bt: ${it.message}") }.getOrDefault(false)
+                added = added || ok
+            } else if (session.has("bt") && session.has("lan") && !seenRecently && BlePresence.lastSeen > 0) {
+                session.closeLink("bt") // no BLE sighting for 10 min: drop the standby to save power
+            }
+            // Wi-Fi Direct for bulk, once the laptop announced its address on the P2P group.
+            if ("p2p" !in off && !session.has("p2p")) p2pCandidates(peer).takeIf { it.isNotEmpty() }?.let { added = tryTcp(tls, it) || added }
             if (!added && activeRank > 1 && "tailnet" !in off && !session.has("tailnet") && (tail.isNotEmpty() && (vpnUp() || lan.isEmpty())))
                 added = tryTcp(tls, tail)
             if (!added && session.active == null && "relay" !in off && relayUrl != null && !session.has("relay")) {
@@ -202,6 +249,8 @@ class LinkManager(private val context: Context, private val onMessage: (Envelope
         if (notifyLaptop) runCatching { session.send("pair.revoke", JsonObject(emptyMap())); delay(800) }
         if (peer?.relay != null && peer.relayRegistered) runCatching { relay.unregister(peer.relay, peer.pairId) }
         session.closeAll()
+        peer?.let { p -> btAddress(p)?.let { BtLink.unbond(context, it.first) } }
+        P2pLink.leave(context)
         store.clear()
         publish()
     }

@@ -42,6 +42,7 @@
             android:name="dev.nullsect0r.edex.link.LinkService"
             android:exported="false"
             android:foregroundServiceType="connectedDevice" />
+        <receiver android:name="dev.nullsect0r.edex.link.net.BlePresence$Receiver" android:exported="false" />
         <!-- Wakes the link when the paired laptop comes into Bluetooth range (CompanionDeviceManager). -->
         <service
             android:name="dev.nullsect0r.edex.link.LinkCompanionService"

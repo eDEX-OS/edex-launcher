@@ -28,6 +28,8 @@ class LinkSession(
     private val onMessage: (Envelope) -> Unit,
     private val onUnpaired: () -> Unit,
     private val onLinksChanged: () -> Unit,
+    /** Control messages the manager handles (link.p2p.offer). */
+    private val onControl: (LinkConnection, Envelope) -> Unit = { _, _ -> },
 ) {
     private val links = ConcurrentHashMap<String, LinkConnection>()
     @Volatile var active: LinkConnection? = null; private set
@@ -122,10 +124,18 @@ class LinkSession(
                     if (old != null && old !== new && old.link == "relay") old.close()
                 }
             }
-            "link.candidates" -> store.setCandidates(env.b.toString())
+            "link.candidates" -> { mergeCandidates(env.b); onLinksChanged() }
+            "link.p2p.offer" -> onControl(conn, env)
             "error" -> Log.w("EdexLink", "peer error: ${env.b}")
             else -> {} // pong, ack, link.p2p.*: nothing to do yet
         }
+    }
+
+    /** Keeps a BT address learned from the QR code when the laptop's candidates don't carry one. */
+    private fun mergeCandidates(b: JsonObject) {
+        val old = store.peer.value?.candidates?.let { runCatching { Link.json.parseToJsonElement(it).jsonObject }.getOrNull() }
+        val merged = if (b["bt"] == null && old?.get("bt") != null) JsonObject(b + ("bt" to old["bt"]!!)) else b
+        store.setCandidates(merged.toString())
     }
 
     private fun handleReliable(env: Envelope) {
@@ -164,6 +174,8 @@ class LinkSession(
     }
 
     fun has(link: String) = links[link]?.isClosed == false
+
+    fun closeLink(link: String) { links[link]?.close() }
 
     fun closeAll() { links.values.forEach { it.close() }; links.clear(); active = null }
 }

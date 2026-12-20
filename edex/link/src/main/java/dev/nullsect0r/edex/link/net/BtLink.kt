@@ -1,0 +1,102 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+// Bluetooth link (PROTOCOL §6.2): RFCOMM to the laptop's service UUID, L2CAP CoC (PSM from the GATT
+// characteristic) as the fallback, TLS on top via EngineStream. Also the OS bond made after pairing.
+package dev.nullsect0r.edex.link.net
+
+import android.Manifest
+import android.annotation.SuppressLint
+import android.bluetooth.BluetoothAdapter
+import android.bluetooth.BluetoothDevice
+import android.bluetooth.BluetoothGatt
+import android.bluetooth.BluetoothGattCallback
+import android.bluetooth.BluetoothGattCharacteristic
+import android.bluetooth.BluetoothManager
+import android.bluetooth.BluetoothProfile
+import android.bluetooth.BluetoothSocket
+import android.content.Context
+import android.content.pm.PackageManager
+import android.os.Build
+import android.util.Log
+import androidx.core.content.ContextCompat
+import dev.nullsect0r.edex.link.proto.Link
+import kotlinx.serialization.json.intOrNull
+import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.jsonPrimitive
+import java.io.Closeable
+import java.util.UUID
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
+
+object BtLink {
+    fun adapter(context: Context): BluetoothAdapter? = context.getSystemService(BluetoothManager::class.java)?.adapter
+
+    fun permitted(context: Context): Boolean = Build.VERSION.SDK_INT < 31 ||
+        ContextCompat.checkSelfPermission(context, Manifest.permission.BLUETOOTH_CONNECT) == PackageManager.PERMISSION_GRANTED
+
+    fun available(context: Context): Boolean = permitted(context) && adapter(context)?.isEnabled == true
+
+    /** Dials RFCOMM, then L2CAP CoC if the laptop published a PSM, and runs pinned TLS over it. */
+    @SuppressLint("MissingPermission")
+    fun dial(context: Context, tls: LinkTls, address: String, psmHint: Int = 0): LinkConnection {
+        val a = adapter(context) ?: error("no Bluetooth")
+        if (!permitted(context)) error("Bluetooth permission missing")
+        runCatching { a.cancelDiscovery() }
+        val device = a.getRemoteDevice(address.uppercase())
+        val socket: BluetoothSocket = try {
+            device.createRfcommSocketToServiceRecord(UUID.fromString(Link.RFCOMM_UUID)).also { it.connect() }
+        } catch (e: Exception) {
+            val psm = psmHint.takeIf { it > 0 } ?: readPsm(context, device)
+            if (psm <= 0 || Build.VERSION.SDK_INT < 29) throw e
+            Log.d("EdexLink", "RFCOMM failed (${e.message}); trying L2CAP psm $psm")
+            device.createL2capChannel(psm).also { it.connect() }
+        }
+        return try {
+            val es = EngineStream(tls.engine(), socket.inputStream, socket.outputStream)
+            es.handshake()
+            LinkConnection("bt", es.input, es.output, Closeable { es.close(); runCatching { socket.close() } })
+        } catch (e: Exception) { runCatching { socket.close() }; throw e }
+    }
+
+    /** Reads `{"v":1,"psm":n}` from the laptop's GATT characteristic (0 when unavailable). */
+    @SuppressLint("MissingPermission")
+    private fun readPsm(context: Context, device: BluetoothDevice): Int {
+        val done = CountDownLatch(1)
+        var psm = 0
+        val gatt = device.connectGatt(context, false, object : BluetoothGattCallback() {
+            override fun onConnectionStateChange(g: BluetoothGatt, status: Int, state: Int) {
+                if (state == BluetoothProfile.STATE_CONNECTED) g.discoverServices() else done.countDown()
+            }
+            override fun onServicesDiscovered(g: BluetoothGatt, status: Int) {
+                val c = g.getService(UUID.fromString(Link.BLE_SERVICE_UUID))?.getCharacteristic(UUID.fromString(Link.BLE_CHAR_UUID))
+                if (c == null || !g.readCharacteristic(c)) done.countDown()
+            }
+            @Deprecated("Deprecated in Java")
+            override fun onCharacteristicRead(g: BluetoothGatt, c: BluetoothGattCharacteristic, status: Int) {
+                @Suppress("DEPRECATION") onRead(c.value)
+            }
+            override fun onCharacteristicRead(g: BluetoothGatt, c: BluetoothGattCharacteristic, value: ByteArray, status: Int) = onRead(value)
+            private fun onRead(v: ByteArray?) {
+                psm = runCatching { Link.json.parseToJsonElement(String(v ?: ByteArray(0))).jsonObject["psm"]?.jsonPrimitive?.intOrNull }.getOrNull() ?: 0
+                done.countDown()
+            }
+        }, BluetoothDevice.TRANSPORT_LE)
+        done.await(8, TimeUnit.SECONDS)
+        runCatching { gatt.close() }
+        return psm
+    }
+
+    /** Starts the OS bond (numeric comparison, also shown in eDEX) if not bonded yet. */
+    @SuppressLint("MissingPermission")
+    fun bond(context: Context, address: String): Boolean {
+        val d = adapter(context)?.getRemoteDevice(address.uppercase()) ?: return false
+        if (!permitted(context)) return false
+        return d.bondState == BluetoothDevice.BOND_BONDED || d.createBond()
+    }
+
+    @SuppressLint("MissingPermission")
+    fun unbond(context: Context, address: String) {
+        val d = adapter(context)?.getRemoteDevice(address.uppercase()) ?: return
+        // No public API; removeBond is hidden but widely used. Best effort.
+        runCatching { d.javaClass.getMethod("removeBond").invoke(d) }
+    }
+}

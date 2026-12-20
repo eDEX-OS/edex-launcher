@@ -248,7 +248,11 @@ fun LinkSettingsScreen() {
                         onClick = {
                             LinkCompanion.associate(activity, (offer?.bt ?: p.candidates?.let { c -> Regex("\"addr\":\"([^\"]+)\"").find(c)?.groupValues?.get(1) }),
                                 onChooser = { companionDialog.launch(IntentSenderRequest.Builder(it).build()) },
-                                onResult = { _, err -> message = err ?: "Laptop associated." })
+                                onResult = { _, err ->
+                                    message = err ?: "Laptop associated."
+                                    val addr = offer?.bt ?: p.candidates?.let { c -> Regex("\"addr\":\"([^\"]+)\"").find(c)?.groupValues?.get(1) }
+                                    if (err == null && addr != null) dev.nullsect0r.edex.link.net.BtLink.bond(context, addr)
+                                })
                         },
                     )
                     Preference(title = "Unpair laptop", onClick = { confirmUnpair = true })
