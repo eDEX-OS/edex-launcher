@@ -33,12 +33,21 @@ android {
         applicationId = "dev.nullsect0r.edexlauncher"
         minSdk = libs.versions.minSdk.get().toInt()
         targetSdk = libs.versions.targetSdk.get().toInt()
-        versionCode = System.getenv("VERSION_CODE_OVERRIDE")?.toIntOrNull() ?: 2026120900
+        versionCode = System.getenv("VERSION_CODE_OVERRIDE")?.toIntOrNull() ?: 100 // eDEX: X*10000+Y*100+Z
         versionName = "0.1.0-edex"
         signingConfig = signingConfigs.getByName("debug")
     }
 
     signingConfigs {
+        // eDEX: release/upload key from the environment (local keystore or CI secrets, never committed).
+        System.getenv("ANDROID_KEYSTORE_FILE")?.takeIf { it.isNotEmpty() }?.let { ks ->
+            create("edex-release") {
+                storeFile = file(ks)
+                storePassword = System.getenv("ANDROID_KEYSTORE_PASSWORD")
+                keyAlias = System.getenv("ANDROID_KEY_ALIAS")
+                keyPassword = System.getenv("ANDROID_KEY_PASSWORD")
+            }
+        }
         create("gh-actions") {
             storeFile = file("${System.getenv("RUNNER_TEMP")}/keystore/keystore.jks")
             storePassword = System.getenv("KEYSTORE_PASSWORD")
@@ -49,6 +58,7 @@ android {
 
     buildTypes {
         release {
+            signingConfig = signingConfigs.findByName("edex-release") ?: signingConfigs.getByName("debug")
             isMinifyEnabled = true
             isShrinkResources = true
             proguardFiles(
@@ -83,6 +93,11 @@ android {
             create("fdroid") {
                 dimension = "variant"
                 versionNameSuffix = "-fdroid"
+            }
+            // eDEX: Google Play build = default minus permissions Play restricts (see src/play/AndroidManifest.xml).
+            create("play") {
+                dimension = "variant"
+                matchingFallbacks += "default"
             }
         }
     }
