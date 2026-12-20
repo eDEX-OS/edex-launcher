@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- SPDX-License-Identifier: AGPL-3.0-or-later
+     GitHub (default) build only: the self-updater. The Play and F-Droid builds update through their stores. -->
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+    <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
+    <application>
+        <provider
+            android:name="dev.nullsect0r.edex.update.UpdaterInit"
+            android:authorities="${applicationId}.edex-updater"
+            android:exported="false"
+            android:initOrder="1" />
+        <receiver android:name="dev.nullsect0r.edex.update.UpdateInstallReceiver" android:exported="false" />
+    </application>
+</manifest>

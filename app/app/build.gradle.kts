@@ -34,7 +34,7 @@ android {
         minSdk = libs.versions.minSdk.get().toInt()
         targetSdk = libs.versions.targetSdk.get().toInt()
         versionCode = System.getenv("VERSION_CODE_OVERRIDE")?.toIntOrNull() ?: 100 // eDEX: X*10000+Y*100+Z
-        versionName = "0.1.4-edex"
+        versionName = "0.1.5-edex"
         signingConfig = signingConfigs.getByName("debug")
     }
 
@@ -166,6 +166,8 @@ dependencies {
     implementation(project(":services:tags"))
     implementation(project(":data:unitconverter"))
     implementation(project(":app:ui"))
+    // eDEX: the GitHub build's self-updater (src/default)
+    "defaultImplementation"("com.squareup.okhttp3:okhttp:5.5.1")
     implementation(project(":data:weather"))
     implementation(project(":data:websites"))
     implementation(project(":data:widgets"))

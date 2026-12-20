@@ -21,4 +21,13 @@ fun EdexHomeWidgetPreference() {
         value = enabled,
         onValueChanged = { settings.setAetherisStatusWidget(it) },
     )
+    val position by settings.aetherisStatusWidgetPosition.collectAsState()
+    val names = listOf("Top (under the clock)", "Upper middle", "Middle", "Lower middle", "Bottom (above the dock)")
+    de.mm20.launcher2.ui.component.preferences.ListPreference(
+        title = "Aetheris status widget position",
+        items = names.mapIndexed { i, n -> n to i },
+        value = position,
+        enabled = enabled,
+        onValueChanged = { settings.setAetherisStatusWidgetPosition(it) },
+    )
 }

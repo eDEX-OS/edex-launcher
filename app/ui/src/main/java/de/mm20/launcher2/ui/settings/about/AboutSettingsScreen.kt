@@ -35,6 +35,7 @@ fun AboutSettingsScreen() {
     val backStack = LocalBackStack.current
     val context = LocalContext.current
     PreferenceScreen(title = stringResource(R.string.preference_screen_about)) {
+        item { de.mm20.launcher2.ui.edex.update.EdexUpdatePreferences() } // eDEX (GitHub build only)
         item {
             PreferenceCategory {
                 var appVersion by remember { mutableStateOf<String?>(null) }
