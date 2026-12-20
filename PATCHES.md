@@ -12,3 +12,6 @@ All new code lives in `edex/*` modules. Every touched upstream file is listed he
 | `readme.md`, `LICENSE.txt`→see `LICENSE`, `LICENSES/` | licence layout | AGPL project / GPL upstream files |
 | `.github/workflows/{build-nightly,deploy-docs,trigger-fdroid-repo-rebuild}.yml` | removed | upstream-specific secrets/hosting; replaced by `edex-build.yml` |
 | `data/themes/.../colors/ColorsRepository.kt` | built-in list + lookup include `EdexColors` (2 lines) | M1 eDEX palettes (new: `EdexColors.kt`, generated `EdexPalettes.kt`) |
+| `core/preferences/.../Module.kt` | register `EdexLookSettings` (1 line) | M1 looks (new: `preferences/edex/EdexLookSettings.kt`) |
+| `app/ui/.../launcher/SharedLauncherActivity.kt` | `ensureInitialized()` on create; `EdexChromeOverlay()` above scaffold | M1 first-run look + chrome (new: `ui/edex/*`) |
+| `app/ui/.../settings/appearance/AppearanceSettingsScreen.kt` | Look preference at top (1 line) | M1 looks UI (new: `ui/edex/EdexLookPreference.kt`, `res/values/edex_strings.xml`) |

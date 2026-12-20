@@ -54,4 +54,5 @@ val preferencesModule = module {
     factory { SearchFilterSettings(get()) }
     factory { LocaleSettings(get()) }
     factory { FeedSettings(get()) }
+    single { de.mm20.launcher2.preferences.edex.EdexLookSettings(get(), androidContext()) }
 }

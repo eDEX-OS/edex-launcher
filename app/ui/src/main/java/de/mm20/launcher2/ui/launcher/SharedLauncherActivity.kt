@@ -79,6 +79,7 @@ import de.mm20.launcher2.ui.locals.LocalSnackbarHostState
 import de.mm20.launcher2.ui.locals.LocalWallpaperColors
 import de.mm20.launcher2.ui.locals.LocalWindowSize
 import de.mm20.launcher2.ui.overlays.OverlayHost
+import de.mm20.launcher2.ui.edex.EdexChromeOverlay
 import de.mm20.launcher2.ui.theme.LauncherTheme
 import de.mm20.launcher2.ui.theme.wallpaperColorsAsState
 
@@ -98,6 +99,9 @@ abstract class SharedLauncherActivity(
             window.isStatusBarContrastEnforced = false
         }
         super.onCreate(savedInstanceState)
+        org.koin.java.KoinJavaComponent.get<de.mm20.launcher2.preferences.edex.EdexLookSettings>(
+            de.mm20.launcher2.preferences.edex.EdexLookSettings::class.java
+        ).ensureInitialized() // eDEX
 
         if (savedInstanceState != null) {
             pauseOnHome = savedInstanceState.getBoolean("pauseOnHome")
@@ -424,6 +428,7 @@ abstract class SharedLauncherActivity(
                                     }
                             )
 
+                            EdexChromeOverlay() // eDEX
                             SnackbarHost(
                                 snackbarHostState,
                                 modifier = Modifier

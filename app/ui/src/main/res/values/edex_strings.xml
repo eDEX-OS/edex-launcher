@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- SPDX-License-Identifier: AGPL-3.0-or-later -->
+<resources>
+    <string name="edex_look">Look</string>
+    <string name="edex_look_hybrid">Hybrid</string>
+    <string name="edex_look_classic">Classic eDEX</string>
+    <string name="edex_look_modern">Modern</string>
+    <string name="edex_look_minimal">Minimal</string>
+    <string name="edex_look_stock">Stock</string>
+    <string name="edex_look_custom">%1$s (custom)</string>
+    <string name="edex_look_reset">Reset look</string>
+    <string name="edex_look_reset_summary">Discard changes and re-apply %1$s</string>
+</resources>

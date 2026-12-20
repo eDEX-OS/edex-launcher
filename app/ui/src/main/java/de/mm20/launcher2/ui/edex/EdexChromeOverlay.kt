@@ -1,0 +1,131 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+// eDEX Launcher: home-screen chrome (corner brackets, scanlines, glow, HUD strip). Never consumes touches.
+package de.mm20.launcher2.ui.edex
+
+import android.app.ActivityManager
+import android.content.Context
+import android.os.BatteryManager
+import android.os.SystemClock
+import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxScope
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.systemBarsPadding
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import de.mm20.launcher2.preferences.edex.EdexChrome
+import de.mm20.launcher2.preferences.edex.EdexLookSettings
+import kotlinx.coroutines.delay
+import org.koin.compose.koinInject
+import java.util.Locale
+
+@Composable
+fun BoxScope.EdexChromeOverlay() {
+    val settings: EdexLookSettings = koinInject()
+    val chrome by settings.chrome.collectAsState(EdexChrome())
+    if (chrome.isEmpty) return
+    val accent = MaterialTheme.colorScheme.primary
+
+    if (chrome.scanlines) {
+        Canvas(Modifier.fillMaxSize()) {
+            val step = 3.dp.toPx()
+            val c = Color.Black.copy(alpha = 0.16f)
+            var y = 0f
+            while (y < size.height) {
+                drawLine(c, Offset(0f, y), Offset(size.width, y), strokeWidth = 1f)
+                y += step
+            }
+        }
+    }
+
+    if (chrome.brackets) {
+        Canvas(
+            Modifier
+                .fillMaxSize()
+                .systemBarsPadding()
+                .padding(10.dp)
+        ) {
+            val len = 28.dp.toPx()
+            val w = 2.dp.toPx()
+            val corners = listOf(
+                Offset(0f, 0f) to Offset(1f, 1f),
+                Offset(size.width, 0f) to Offset(-1f, 1f),
+                Offset(0f, size.height) to Offset(1f, -1f),
+                Offset(size.width, size.height) to Offset(-1f, -1f),
+            )
+            for ((p, d) in corners) {
+                if (chrome.glow > 0f) {
+                    for (i in 1..3) {
+                        val gw = w + i * 3.dp.toPx()
+                        val ga = accent.copy(alpha = 0.10f * chrome.glow / i)
+                        drawLine(ga, p, Offset(p.x + d.x * len, p.y), gw, StrokeCap.Round)
+                        drawLine(ga, p, Offset(p.x, p.y + d.y * len), gw, StrokeCap.Round)
+                    }
+                }
+                drawLine(accent, p, Offset(p.x + d.x * len, p.y), w, StrokeCap.Square)
+                drawLine(accent, p, Offset(p.x, p.y + d.y * len), w, StrokeCap.Square)
+            }
+        }
+    }
+
+    if (chrome.hud) {
+        val context = LocalContext.current
+        var line by remember { mutableStateOf(hudLine(context)) }
+        LaunchedEffect(Unit) {
+            while (true) {
+                delay(5000)
+                line = hudLine(context)
+            }
+        }
+        Box(
+            Modifier
+                .align(Alignment.BottomCenter)
+                .fillMaxWidth()
+                .systemBarsPadding()
+                .padding(horizontal = 24.dp, vertical = 14.dp)
+        ) {
+            Text(
+                line,
+                modifier = Modifier.fillMaxWidth(),
+                textAlign = TextAlign.Center,
+                color = accent.copy(alpha = 0.85f),
+                fontFamily = FontFamily.Monospace,
+                fontSize = 11.sp,
+                letterSpacing = 1.sp,
+            )
+        }
+    }
+}
+
+private fun hudLine(context: Context): String {
+    val am = context.getSystemService(ActivityManager::class.java)
+    val mi = ActivityManager.MemoryInfo().also { am.getMemoryInfo(it) }
+    val gb = 1024.0 * 1024 * 1024
+    val used = (mi.totalMem - mi.availMem) / gb
+    val bm = context.getSystemService(BatteryManager::class.java)
+    val bat = bm.getIntProperty(BatteryManager.BATTERY_PROPERTY_CAPACITY)
+    val up = SystemClock.elapsedRealtime() / 60000
+    return String.format(
+        Locale.ROOT, "EDEX // MEM %.1f/%.1fG // BAT %d%% // UP %dh%02dm",
+        used, mi.totalMem / gb, bat, up / 60, up % 60,
+    )
+}

@@ -1,0 +1,226 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+// eDEX Launcher: look presets (theme + layout + chrome), mirroring eDEX-DE's Settings → Look.
+package de.mm20.launcher2.preferences.edex
+
+import android.content.Context
+import android.content.SharedPreferences
+import de.mm20.launcher2.preferences.BatteryStatusVisibility
+import de.mm20.launcher2.preferences.ClockWidgetAlignment
+import de.mm20.launcher2.preferences.ColorScheme
+import de.mm20.launcher2.preferences.LauncherDataStore
+import de.mm20.launcher2.preferences.LauncherSettingsData
+import de.mm20.launcher2.preferences.SearchBarColors
+import de.mm20.launcher2.preferences.SearchBarStyle
+import de.mm20.launcher2.preferences.SurfaceShape
+import kotlinx.coroutines.channels.awaitClose
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.callbackFlow
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.map
+import java.util.UUID
+
+enum class EdexLook { Hybrid, Classic, Modern, Minimal, Stock }
+
+/** Extra eDEX chrome drawn over the home screen. */
+data class EdexChrome(
+    val brackets: Boolean = false,
+    val scanlines: Boolean = false,
+    val glow: Float = 0f,
+    val hud: Boolean = false,
+) {
+    val isEmpty get() = !brackets && !scanlines && !hud
+}
+
+/** Built-in theme ids (see data/themes DefaultThemes.kt and EdexColors.kt). */
+private object Ids {
+    val Default = UUID(0L, 0L)
+    val EdexBlue = UUID(1L, 1L)
+    val ShapesExtraRound = UUID(0L, 1L)
+    val ShapesCut = UUID(0L, 2L)
+    val ShapesRect = UUID(0L, 3L)
+    val SemiTransparent = UUID(0L, 1L)
+    val FontSystem = UUID(0L, 1L)
+    val FontMono = UUID(0L, 2L)
+}
+
+private fun isEdexPalette(id: UUID) = id.mostSignificantBits == 1L
+
+/** Applies the parts of [this] look that it owns onto [s]. Anything a look does not own is kept. */
+fun EdexLook.applyTo(s: LauncherSettingsData): LauncherSettingsData {
+    val stock = LauncherSettingsData()
+    // eDEX looks keep the user's eDEX palette choice; otherwise fall back to eDEX blue.
+    val edexColors = if (isEdexPalette(s.uiColorsId)) s.uiColorsId else Ids.EdexBlue
+    return when (this) {
+        EdexLook.Hybrid -> s.copy(
+            uiColorScheme = ColorScheme.Dark,
+            uiColorsId = edexColors,
+            uiTypographyId = Ids.Default,
+            uiShapesId = Ids.ShapesCut,
+            uiTransparenciesId = Ids.SemiTransparent,
+            surfacesShape = SurfaceShape.Cut,
+            surfacesRadius = 10,
+            surfacesBorderWidth = 1,
+            surfacesOpacity = 0.85f,
+            wallpaperBlur = true,
+            wallpaperBlurRadius = 16,
+            wallpaperDim = false,
+            searchBarStyle = SearchBarStyle.Solid,
+            searchBarColors = SearchBarColors.Auto,
+            clockWidgetMonospaced = true,
+            clockWidgetUseThemeColor = true,
+            clockWidgetShowSeconds = false,
+            clockWidgetAlignment = ClockWidgetAlignment.Bottom,
+            homeScreenDock = true,
+            animationsCharging = true,
+        )
+
+        EdexLook.Classic -> s.copy(
+            uiColorScheme = ColorScheme.Dark,
+            uiColorsId = edexColors,
+            uiTypographyId = Ids.FontMono,
+            uiShapesId = Ids.ShapesRect,
+            uiTransparenciesId = Ids.SemiTransparent,
+            surfacesShape = SurfaceShape.Cut,
+            surfacesRadius = 0,
+            surfacesBorderWidth = 1,
+            surfacesOpacity = 0.75f,
+            wallpaperBlur = true,
+            wallpaperBlurRadius = 8,
+            wallpaperDim = true,
+            searchBarStyle = SearchBarStyle.Solid,
+            searchBarColors = SearchBarColors.Auto,
+            searchBarBottom = false,
+            clockWidgetMonospaced = true,
+            clockWidgetUseThemeColor = true,
+            clockWidgetShowSeconds = false,
+            clockWidgetAlignment = ClockWidgetAlignment.Center,
+            clockWidgetBatteryPart = BatteryStatusVisibility.Hide,
+            homeScreenDock = false,
+            animationsCharging = true,
+        )
+
+        EdexLook.Modern -> s.copy(
+            uiColorScheme = ColorScheme.System,
+            uiColorsId = Ids.Default,
+            uiTypographyId = Ids.Default,
+            uiShapesId = Ids.ShapesExtraRound,
+            uiTransparenciesId = Ids.SemiTransparent,
+            surfacesShape = SurfaceShape.Rounded,
+            surfacesRadius = 28,
+            surfacesBorderWidth = 0,
+            surfacesOpacity = 0.7f,
+            wallpaperBlur = true,
+            wallpaperBlurRadius = 32,
+            wallpaperDim = false,
+            searchBarStyle = SearchBarStyle.Transparent,
+            searchBarColors = SearchBarColors.Auto,
+            clockWidgetMonospaced = false,
+            clockWidgetUseThemeColor = false,
+            clockWidgetShowSeconds = false,
+            clockWidgetAlignment = ClockWidgetAlignment.Bottom,
+            homeScreenDock = true,
+            animationsCharging = true,
+        )
+
+        EdexLook.Minimal -> s.copy(
+            uiColorScheme = ColorScheme.Dark,
+            uiColorsId = edexColors,
+            uiTypographyId = Ids.FontSystem,
+            uiShapesId = Ids.ShapesRect,
+            uiTransparenciesId = Ids.Default,
+            surfacesShape = SurfaceShape.Rounded,
+            surfacesRadius = 0,
+            surfacesBorderWidth = 0,
+            surfacesOpacity = 1f,
+            wallpaperBlur = false,
+            wallpaperDim = false,
+            searchBarStyle = SearchBarStyle.Solid,
+            searchBarColors = SearchBarColors.Auto,
+            clockWidgetMonospaced = false,
+            clockWidgetUseThemeColor = true,
+            clockWidgetShowSeconds = false,
+            clockWidgetAlignment = ClockWidgetAlignment.Bottom,
+            homeScreenDock = false,
+            animationsCharging = false,
+        )
+
+        EdexLook.Stock -> s.copy(
+            uiColorScheme = stock.uiColorScheme,
+            uiColorsId = stock.uiColorsId,
+            uiTypographyId = stock.uiTypographyId,
+            uiShapesId = stock.uiShapesId,
+            uiTransparenciesId = stock.uiTransparenciesId,
+            surfacesShape = stock.surfacesShape,
+            surfacesRadius = stock.surfacesRadius,
+            surfacesBorderWidth = stock.surfacesBorderWidth,
+            surfacesOpacity = stock.surfacesOpacity,
+            wallpaperBlur = stock.wallpaperBlur,
+            wallpaperBlurRadius = stock.wallpaperBlurRadius,
+            wallpaperDim = stock.wallpaperDim,
+            searchBarStyle = stock.searchBarStyle,
+            searchBarColors = stock.searchBarColors,
+            clockWidgetMonospaced = stock.clockWidgetMonospaced,
+            clockWidgetUseThemeColor = stock.clockWidgetUseThemeColor,
+            clockWidgetShowSeconds = stock.clockWidgetShowSeconds,
+            clockWidgetAlignment = stock.clockWidgetAlignment,
+            clockWidgetBatteryPart = stock.clockWidgetBatteryPart,
+            homeScreenDock = stock.homeScreenDock,
+            animationsCharging = stock.animationsCharging,
+        )
+    }
+}
+
+val EdexLook.chrome: EdexChrome
+    get() = when (this) {
+        EdexLook.Hybrid -> EdexChrome(brackets = true, glow = 0.35f)
+        EdexLook.Classic -> EdexChrome(brackets = true, scanlines = true, glow = 0.8f, hud = true)
+        else -> EdexChrome()
+    }
+
+class EdexLookSettings internal constructor(
+    private val dataStore: LauncherDataStore,
+    context: Context,
+) {
+    private val prefs: SharedPreferences =
+        context.getSharedPreferences("edex_look", Context.MODE_PRIVATE)
+
+    private fun current(): EdexLook =
+        prefs.getString(KEY_LOOK, null)?.let { n -> EdexLook.entries.firstOrNull { it.name == n } }
+            ?: EdexLook.Hybrid
+
+    val look: Flow<EdexLook> = callbackFlow {
+        trySend(current())
+        val l = SharedPreferences.OnSharedPreferenceChangeListener { _, key ->
+            if (key == KEY_LOOK) trySend(current())
+        }
+        prefs.registerOnSharedPreferenceChangeListener(l)
+        awaitClose { prefs.unregisterOnSharedPreferenceChangeListener(l) }
+    }.distinctUntilChanged()
+
+    /** True when settings owned by the look were changed after it was applied ("<look> (custom)"). */
+    val customized: Flow<Boolean> = combine(look, dataStore.data) { l, d -> l.applyTo(d) != d }
+        .distinctUntilChanged()
+
+    val chrome: Flow<EdexChrome> = look.map { it.chrome }.distinctUntilChanged()
+
+    fun setLook(look: EdexLook) {
+        prefs.edit().putString(KEY_LOOK, look.name).apply()
+        dataStore.update { look.applyTo(it) }
+    }
+
+    /** Re-applies the current look, discarding custom changes. */
+    fun reset() = setLook(current())
+
+    /** On a fresh install apply the default look (Hybrid) once. */
+    fun ensureInitialized() {
+        if (prefs.getBoolean(KEY_INIT, false)) return
+        prefs.edit().putBoolean(KEY_INIT, true).apply()
+        setLook(current())
+    }
+
+    private companion object {
+        const val KEY_LOOK = "look"
+        const val KEY_INIT = "initialized"
+    }
+}
