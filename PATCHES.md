@@ -25,3 +25,6 @@ All new code lives in `edex/*` modules. Every touched upstream file is listed he
 | `app/app/build.gradle.kts` (M5) | `edex-release` signing from env, `play` flavour, versionCode scheme | Play closed test (new: `app/app/src/play/AndroidManifest.xml`, `edex/store/*`) |
 | `core/base/.../icons/LauncherIcon.kt` | `LauncherIconRenderSettings.bgOpacity`; background layer drawn at that opacity, monochrome highlights fade with it | Icon background setting (0.1.2) |
 | `app/ui/.../component/ShapedLauncherIcon.kt` | reads `EdexLookSettings.iconBackgroundOpacity`; themed glyphs use the accent colour below 50 % | Icon background setting (0.1.2) |
+| `app/ui/.../launcher/searchbar/SearchBarActions.kt`, `app/ui/.../launcher/search/SearchVM.kt` | search actions go through `EdexSearchHooks.handle` first ("Ask Aetheris" answers inline) | 0.1.3 inline answers |
+| `app/ui/.../launcher/search/SearchColumn.kt` | `AetherisAssistResult` card at the top of the results | 0.1.3 inline answers |
+| `app/ui/src/main/AndroidManifest.xml` | `AetherisChatActivity` (fallback sheet) | 0.1.3 |

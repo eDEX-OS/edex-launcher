@@ -62,7 +62,7 @@ fun ColumnScope.SearchBarActions(
                         )
                     } else AssistChipDefaults.assistChipBorder(true),
                     onClick = {
-                        it.start(context)
+                        if (!de.mm20.launcher2.ui.edex.EdexSearchHooks.handle(it, context)) it.start(context) // eDEX
                     },
                     label = { Text(it.label) },
                     leadingIcon = {

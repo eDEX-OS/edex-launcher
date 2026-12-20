@@ -11,7 +11,16 @@
     <uses-sdk tools:overrideLibrary="com.kieronquinn.app.smartspacer.sdk,com.kieronquinn.app.smartspacer.sdk.client" />
 
     <application>
-        <!-- eDEX: Aetheris pairing + chat -->
+        <!-- eDEX: Aetheris fallback chat sheet (surface launcher-chat) -->
+        <activity
+            android:name=".edex.aetheris.AetherisChatActivity"
+            android:exported="false"
+            android:launchMode="singleTop"
+            android:taskAffinity="${applicationId}.aetheris"
+            android:excludeFromRecents="true"
+            android:theme="@style/Theme.Edex.Sheet"
+            android:windowSoftInputMode="adjustResize" />
+        <!-- eDEX: Aetheris pairing and status; also routes the chat action -->
         <activity
             android:name=".edex.aetheris.AetherisActivity"
             android:exported="true"

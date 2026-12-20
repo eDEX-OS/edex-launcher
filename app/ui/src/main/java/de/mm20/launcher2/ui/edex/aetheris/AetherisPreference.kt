@@ -17,7 +17,7 @@ fun AetherisPreference() {
     val paired by store.paired.collectAsState()
     Preference(
         title = "Aetheris",
-        summary = if (paired) "Paired with ${store.instanceName}. Chat, search and status" else "Pair the launcher with your Aetheris",
+        summary = if (paired) "Paired with ${store.instanceName}. Ask from search, status, notifications" else "Pair the launcher with your Aetheris",
         icon = R.drawable.sms_24px,
         onClick = { context.startActivity(Intent(context, AetherisActivity::class.java)) },
     )

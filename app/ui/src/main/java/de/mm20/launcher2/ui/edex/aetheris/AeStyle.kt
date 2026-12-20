@@ -1,0 +1,70 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+// Visual tokens mirrored from the Aetheris Android app (aetheris-app ui/theme/Theme.kt) so the launcher's
+// Aetheris surfaces look like the app: dark ink, bone text, one blue accent, IBM Plex Sans/Mono.
+package de.mm20.launcher2.ui.edex.aetheris
+
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Typography
+import androidx.compose.material3.darkColorScheme
+import androidx.compose.runtime.Composable
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.font.Font
+import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.em
+import androidx.compose.ui.unit.sp
+import de.mm20.launcher2.ui.R
+
+object Ae {
+    val ink = Color(0xFF070907)
+    val ink2 = Color(0xFF0D100D)
+    val ink3 = Color(0xFF151914)
+    val bone = Color(0xFFE2DAC2)
+    val paper = Color(0xFFB2AC94)
+    val label = Color(0xFF8C8972)
+    val line = Color(0xFF262A22)
+    val lineStrong = Color(0xFF5F6357)
+    val accent = Color(0xFF4AA8F5)
+    val accentBright = Color(0xFF8DCBFA)
+    val danger = Color(0xFFE5705C)
+
+    val sans = FontFamily(
+        Font(R.font.edex_plex_sans_regular, FontWeight.Normal),
+        Font(R.font.edex_plex_sans_bold, FontWeight.Bold),
+    )
+    val mono = FontFamily(
+        Font(R.font.edex_plex_mono_regular, FontWeight.Normal),
+        Font(R.font.edex_plex_mono_bold, FontWeight.Bold),
+    )
+
+    val body = TextStyle(fontFamily = sans, fontSize = 16.sp, lineHeight = 25.sp, color = bone)
+    val small = TextStyle(fontFamily = sans, fontSize = 14.sp, lineHeight = 20.sp, color = paper)
+    val label12 = TextStyle(fontFamily = mono, fontSize = 12.sp, lineHeight = 16.sp, letterSpacing = 0.08.em, color = label)
+    val labelBold = label12.copy(fontWeight = FontWeight.Bold)
+    val monoSmall = TextStyle(fontFamily = mono, fontSize = 12.sp, lineHeight = 17.sp, color = label)
+    val control = TextStyle(fontFamily = mono, fontWeight = FontWeight.Bold, fontSize = 14.sp, lineHeight = 18.sp, letterSpacing = 0.02.em)
+    val title = TextStyle(fontFamily = mono, fontWeight = FontWeight.Bold, fontSize = 20.sp, lineHeight = 24.sp, color = bone)
+}
+
+/** MaterialTheme wrapper so shared components (markdown, fields) render in the Aetheris look. */
+@Composable
+fun AeTheme(content: @Composable () -> Unit) {
+    MaterialTheme(
+        colorScheme = darkColorScheme(
+            primary = Ae.accent, onPrimary = Ae.ink, secondary = Ae.accentBright,
+            background = Ae.ink, onBackground = Ae.bone, surface = Ae.ink, onSurface = Ae.bone,
+            surfaceVariant = Ae.ink2, onSurfaceVariant = Ae.paper, surfaceContainer = Ae.ink2,
+            surfaceContainerHigh = Ae.ink3, surfaceContainerLow = Ae.ink2, outline = Ae.lineStrong,
+            outlineVariant = Ae.line, error = Ae.danger, primaryContainer = Ae.ink3, onPrimaryContainer = Ae.bone,
+            secondaryContainer = Ae.ink3, onSecondaryContainer = Ae.bone, tertiary = Ae.accentBright,
+        ),
+        typography = Typography(
+            bodyLarge = Ae.body, bodyMedium = Ae.body, bodySmall = Ae.small,
+            titleLarge = Ae.title, titleMedium = Ae.title.copy(fontSize = 16.sp),
+            labelLarge = Ae.control, labelMedium = Ae.label12, labelSmall = Ae.monoSmall,
+            headlineSmall = Ae.title, headlineMedium = Ae.title.copy(fontSize = 24.sp),
+        ),
+        content = content,
+    )
+}

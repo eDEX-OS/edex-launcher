@@ -118,15 +118,33 @@ class AetherisClient(private val store: AetherisStore) {
             auth(); parameter("limit", limit)
         }.json()["events"]!!.jsonArray.map { it.jsonObject }
 
-    suspend fun send(text: String, thread: String = "main"): String {
+    /** A sent message: our client id and the stored event's id (when the server says it). */
+    data class Sent(val clientId: String, val eventId: Long?)
+
+    /**
+     * Sends [text] to [thread]. [surface] tells the orchestrator where it was asked
+     * (`launcher-search` → 1-3 plain sentences, `launcher-chat` → the fallback chat sheet). Servers
+     * that don't know the field ignore it; one that rejects it (422) gets the message again without it.
+     */
+    suspend fun send(text: String, thread: String = "main", surface: String? = null): Sent {
         val clientId = "c-edex-" + UUID.randomUUID().toString().take(12)
-        http.post(url("/api/a/threads/${thread.encodeUrl()}/messages")) {
+        suspend fun post(withSurface: Boolean) = http.post(url("/api/a/threads/${thread.encodeUrl()}/messages")) {
             auth()
             contentType(ContentType.Application.Json)
-            setBody(buildJsonObject { put("text", text); put("client_id", clientId) }.toString())
-        }.json()
-        return clientId
+            setBody(buildJsonObject {
+                put("text", text); put("client_id", clientId)
+                if (withSurface && surface != null) put("surface", surface)
+            }.toString())
+        }
+        var r = post(true)
+        if (r.status.value == 422 && surface != null) r = post(false)
+        val o = r.json()
+        return Sent(clientId, o["event_id"]?.jsonPrimitive?.longOrNull)
     }
+
+    /** The newest event id in [thread] (to start a stream right after it), or null. */
+    suspend fun newestEventId(thread: String = "main"): Long? =
+        events(thread, 1).mapNotNull { it["id"]?.jsonPrimitive?.longOrNull }.maxOrNull()
 
     suspend fun presence(active: Boolean) {
         runCatching {

@@ -148,7 +148,7 @@ class SearchVM : ViewModel(), KoinComponent {
             favoritesService.reportLaunch(bestMatch)
             return
         } else if (bestMatch is SearchAction) {
-            bestMatch.start(context)
+            if (!de.mm20.launcher2.ui.edex.EdexSearchHooks.handle(bestMatch, context)) bestMatch.start(context) // eDEX
             return
         }
     }

@@ -59,6 +59,7 @@ import de.mm20.launcher2.ui.launcher.search.wikipedia.ArticleResults
 import de.mm20.launcher2.ui.launcher.sheets.HiddenItemsSheet
 import de.mm20.launcher2.ui.launcher.sheets.LocalBottomSheetManager
 import de.mm20.launcher2.ui.locals.LocalGridSettings
+import de.mm20.launcher2.ui.edex.aetheris.AetherisAssistResult
 import de.mm20.launcher2.ui.theme.transparency.transparency
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.map
@@ -212,6 +213,8 @@ fun SearchColumn(
                     item(key = "favorites") {
                     }
                 }
+
+                if (!isSearchEmpty) AetherisAssistResult(query, reverse) // eDEX
 
                 if (isSearchEmpty && profiles.size > 1 && allAppsEnabled) {
                     val visibleProfiles by derivedStateOf {
