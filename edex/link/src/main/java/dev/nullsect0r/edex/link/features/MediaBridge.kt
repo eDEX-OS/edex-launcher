@@ -64,6 +64,8 @@ class MediaBridge(private val context: Context, private val session: LinkSession
         schedule()
     }
 
+    fun refresh() { lastSent = null; schedule() }
+
     private fun schedule() { main.removeCallbacks(sendState); main.postDelayed(sendState, 400) }
 
     private fun send() {

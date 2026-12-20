@@ -61,6 +61,12 @@ class CallAlerts(private val context: Context, private val session: LinkSession,
         }
         if (!enabled() || !session.peerSupports("calls")) return
         val s = when (state) { TelephonyManager.CALL_STATE_RINGING -> "ringing"; TelephonyManager.CALL_STATE_OFFHOOK -> "offhook"; else -> "idle" }
+        // The dialer posts its call notification (the caller's name) a moment after the state changes.
+        if (s == "ringing") { android.os.Handler(android.os.Looper.getMainLooper()).postDelayed({ sendState(s) }, 800); return }
+        sendState(s)
+    }
+
+    private fun sendState(s: String) {
         session.send("call.state", buildJsonObject {
             put("state", JsonPrimitive(s)); put("name", callerName()?.let { JsonPrimitive(it) } ?: JsonNull); put("number", JsonNull)
         })

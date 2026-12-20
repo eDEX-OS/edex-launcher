@@ -43,6 +43,8 @@ class FileTransfers(private val context: Context, private val session: LinkSessi
     private class Outgoing(val id: String, val file: File, val name: String, val mime: String, val size: Long, val sha: String) {
         @Volatile var acked = 0L
         @Volatile var accepted = false
+        /** All bytes went out on a link that stayed up; only a link change (resume) sends again. */
+        @Volatile var sentAll = false
         var job: Job? = null
     }
     private class Incoming(val id: String, val name: String, val mime: String, val size: Long, val sha: String, val part: File) {
@@ -94,6 +96,7 @@ class FileTransfers(private val context: Context, private val session: LinkSessi
                     if (ok) offset += n else { delay(500); offset = o.acked } // link died: resume from what the laptop holds
                 }
             }
+            if (offset >= o.size) o.sentAll = true
         }
     }
 
@@ -182,7 +185,7 @@ class FileTransfers(private val context: Context, private val session: LinkSessi
             "file.progress" -> outgoing[id]?.let { o ->
                 o.acked = b["received"]?.jsonPrimitive?.longOrNull ?: o.acked
                 notify(id.hashCode(), "Sending ${o.name}", o.acked, o.size)
-                if (o.job?.isActive != true && o.acked < o.size) pump(o)
+                if (o.job?.isActive != true && !o.sentAll && o.acked < o.size) pump(o)
             }
             "file.done" -> outgoing.remove(id)?.let { o ->
                 o.job?.cancel(); o.file.delete()
@@ -198,7 +201,9 @@ class FileTransfers(private val context: Context, private val session: LinkSessi
     }
 
     /** After a link switch: restart outgoing pumps from what the laptop holds. */
-    fun onLinksChanged() { outgoing.values.filter { it.accepted && it.acked < it.size }.forEach { if (it.job?.isActive != true) pump(it) } }
+    fun onLinksChanged() {
+        outgoing.values.filter { it.accepted && it.acked < it.size }.forEach { if (it.job?.isActive != true) { it.sentAll = false; pump(it) } }
+    }
 
     private fun notify(id: Int, title: String, done: Long, total: Long) {
         val nm = context.getSystemService(NotificationManager::class.java)

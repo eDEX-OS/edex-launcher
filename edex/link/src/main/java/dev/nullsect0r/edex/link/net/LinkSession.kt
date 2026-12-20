@@ -40,6 +40,12 @@ class LinkSession(
     private val links = ConcurrentHashMap<String, LinkConnection>()
     @Volatile var active: LinkConnection? = null; private set
     private val timer = Executors.newSingleThreadScheduledExecutor { Thread(it, "edex-link-timer").apply { isDaemon = true } }
+    /** All socket writes happen here, in order, never on the caller's (possibly main) thread. */
+    private val writer = Executors.newSingleThreadExecutor { Thread(it, "edex-link-writer").apply { isDaemon = true } }
+
+    private fun write(conn: LinkConnection, env: Envelope) {
+        writer.execute { runCatching { conn.send(env) }.onFailure { conn.close() } }
+    }
     private var ackTask: ScheduledFuture<*>? = null
     private val lock = Any()
     @Volatile var keepaliveS = 25L
@@ -88,10 +94,7 @@ class LinkSession(
 
     private fun replay(after: Long) {
         val conn = active ?: return
-        for (o in store.outbox(after)) {
-            runCatching { conn.send(Envelope(o.type, o.seq, store.state()?.lastRx, Link.json.parseToJsonElement(o.body).jsonObject)) }
-                .onFailure { return }
-        }
+        for (o in store.outbox(after)) write(conn, Envelope(o.type, o.seq, store.state()?.lastRx, Link.json.parseToJsonElement(o.body).jsonObject))
     }
 
     private fun onClosed(conn: LinkConnection, err: Throwable?) {
@@ -160,14 +163,16 @@ class LinkSession(
     /** Unsequenced control frame, carrying our current ack. */
     fun sendControl(t: String, b: JsonObject, on: LinkConnection? = null) {
         val conn = on ?: active ?: return
-        runCatching { conn.send(Envelope(t, 0, store.state()?.lastRx ?: 0, b)) }.onFailure { conn.close() }
+        write(conn, Envelope(t, 0, store.state()?.lastRx ?: 0, b))
     }
 
-    /** Reliable feature message: stored, sent on the active link now or replayed later. */
+    /** Reliable feature message: stored, sent on the active link now or replayed later. Never blocks the caller. */
     fun send(t: String, b: JsonObject) {
-        val seq = store.enqueue(t, b.toString())
-        synchronized(lock) { ackTask?.cancel(false) }
-        active?.let { conn -> runCatching { conn.send(Envelope(t, seq, store.state()?.lastRx ?: 0, b)) }.onFailure { conn.close() } }
+        writer.execute {
+            val seq = runCatching { store.enqueue(t, b.toString()) }.getOrElse { return@execute }
+            synchronized(lock) { ackTask?.cancel(false) }
+            active?.let { conn -> runCatching { conn.send(Envelope(t, seq, store.state()?.lastRx ?: 0, b)) }.onFailure { conn.close() } }
+        }
     }
 
     /** Keepalive tick: pings each link and closes the dead ones (no frames for 2 intervals + 5 s). */

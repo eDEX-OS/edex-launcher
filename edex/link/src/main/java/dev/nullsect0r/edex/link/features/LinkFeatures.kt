@@ -37,6 +37,15 @@ class LinkFeatures(private val context: Context, private val session: LinkSessio
     fun stop() { notif.stop(); calls.stop(); media.stop(); texts.stop(); find.stop() }
     fun onReset() { notif.resync() }
 
+    private var connected = false
+
+    /** On (re)connection: current notifications and media go out once the laptop's features are known. */
+    fun onLinksChanged(isConnected: Boolean) {
+        files.onLinksChanged()
+        if (isConnected && !connected) { notif.resync(); media.refresh() }
+        connected = isConnected
+    }
+
     fun onMessage(env: Envelope) {
         val b = env.b
         when {
