@@ -131,16 +131,33 @@ class RelayDialer(private val identity: DeviceIdentity) {
         await("ok")
     }
 
-    /** Waits until the relay reports the peer present (a new epoch), then runs TLS over the bytes. */
+    /**
+     * Waits until the relay reports the peer present, then runs TLS over the forwarded bytes (§10.3, and
+     * §10.4 as clarified in v1.1). Each epoch carries exactly one TLS connection: when the relay announces
+     * the peer left or a new epoch, this link closes and the manager dials a fresh one (new TLS).
+     */
     private fun Socketish.tlsWhenPresent(tls: LinkTls, waitS: Long): LinkConnection {
         val deadline = System.currentTimeMillis() + waitS * 1000
+        var epoch: Long?
         while (true) {
             val p = await("peer", ((deadline - System.currentTimeMillis()) / 1000).coerceAtLeast(1))
-            if (p["present"]?.jsonPrimitive?.content == "true") break
+            if (p["present"]?.jsonPrimitive?.content == "true") { epoch = p["epoch"]?.jsonPrimitive?.content?.toLongOrNull(); break }
         }
         val es = EngineStream(tls.engine(), input, output)
         es.handshake()
-        return LinkConnection("relay", es.input, es.output, Closeable { es.close(); close() })
+        val conn = LinkConnection("relay", es.input, es.output, Closeable { es.close(); close() })
+        Thread({
+            while (!conn.isClosed) {
+                val m = control.poll(1, TimeUnit.SECONDS) ?: continue
+                val t = m["t"]?.jsonPrimitive?.content
+                val left = t == "peer" && (m["present"]?.jsonPrimitive?.content != "true" ||
+                    m["epoch"]?.jsonPrimitive?.content?.toLongOrNull() != epoch)
+                if (left || t == "closed" || (t == "error" && m["code"]?.jsonPrimitive?.content != "limit")) {
+                    Log.d("EdexLink", "relay epoch ended: $m"); conn.close(); break
+                }
+            }
+        }, "edex-link-relay-ctl").apply { isDaemon = true }.start()
+        return conn
     }
 
     /** Registers the pair (once, both sides must do it, §10.2). */
