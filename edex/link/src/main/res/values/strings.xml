@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- SPDX-License-Identifier: AGPL-3.0-or-later -->
+<resources>
+    <string name="link_name">eDEX Link</string>
+    <string name="link_channel">eDEX Link connection</string>
+    <string name="link_status_unpaired">Not paired with a laptop</string>
+    <string name="link_status_waiting">Waiting for the laptop</string>
+    <string name="link_widget_name">eDEX Link</string>
+    <string name="link_widget_description">Laptop connection, ring the laptop, send the clipboard</string>
+</resources>

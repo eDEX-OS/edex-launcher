@@ -1,0 +1,194 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+// Test tool, not shipped. Make laptop.p12 with keytool (EC secp256r1, alias laptop, storepass changeit), then:
+//   java [-Ddrop=20000] FakeLaptop.java   (prints the pairing URI; the emulator reaches it at 10.0.2.2)
+//   Commands, one per line, appended to ./cmd: clip <text> | ring true/false | dismiss <key> |
+//   action <key> <id> [text] | media | file <path> | dropat <bytes> | drop
+// Minimal eDEX Link v1 laptop for testing the phone side (TLS server, pairing, hello, acks, link.use).
+import javax.net.ssl.*;
+import java.io.*;
+import java.net.*;
+import java.nio.charset.StandardCharsets;
+import java.security.*;
+import java.security.cert.*;
+import java.util.*;
+import java.util.regex.*;
+
+public class FakeLaptop {
+    static String CODE = "7k3mq9xw2p";
+    static String DEVICE_ID = "0123456789abcdef0123456789abcdef";
+    static String session = "11112222333344445555666677778888";
+    static long lastRx = 0, nextSeq = 1;
+    static String laptopFp;
+    static volatile String phoneFp;
+    static int dropAfterMs = Integer.getInteger("drop", 0);
+    static volatile OutputStream activeOut;
+    static volatile Socket activeSock;
+    static Map<String, String[]> offers = new HashMap<>(); // xfer_id -> {name,size,sha}
+    static Map<String, Long> received = new HashMap<>();
+    static File outFile; static String outId; static long dropAt = -1; static long phoneHas = -1;
+
+    static String b64(byte[] b) { return Base64.getUrlEncoder().withoutPadding().encodeToString(b); }
+    static byte[] sha(byte[]... parts) throws Exception { MessageDigest d = MessageDigest.getInstance("SHA-256"); for (byte[] p : parts) d.update(p); return d.digest(); }
+    static String hex(byte[] b) { StringBuilder s = new StringBuilder(); for (byte x : b) s.append(String.format("%02x", x)); return s.toString(); }
+
+    public static void main(String[] a) throws Exception {
+        KeyStore ks = KeyStore.getInstance("PKCS12"); ks.load(new FileInputStream("laptop.p12"), "changeit".toCharArray());
+        X509Certificate cert = (X509Certificate) ks.getCertificate("laptop");
+        laptopFp = b64(sha(cert.getPublicKey().getEncoded()));
+        KeyManagerFactory kmf = KeyManagerFactory.getInstance("SunX509"); kmf.init(ks, "changeit".toCharArray());
+        TrustManager trustAll = new X509TrustManager() {
+            public void checkClientTrusted(X509Certificate[] c, String t) throws CertificateException {
+                try { phoneFp = b64(sha(c[0].getPublicKey().getEncoded())); } catch (Exception e) { throw new CertificateException(e); }
+            }
+            public void checkServerTrusted(X509Certificate[] c, String t) {}
+            public X509Certificate[] getAcceptedIssuers() { return new X509Certificate[0]; }
+        };
+        SSLContext ctx = SSLContext.getInstance("TLSv1.3"); ctx.init(kmf.getKeyManagers(), new TrustManager[]{trustAll}, null);
+        SSLServerSocket ss = (SSLServerSocket) ctx.getServerSocketFactory().createServerSocket(47820);
+        SSLParameters p = ss.getSSLParameters(); p.setProtocols(new String[]{"TLSv1.3"}); p.setNeedClientAuth(true);
+        p.setApplicationProtocols(new String[]{"edexlink/1"}); ss.setSSLParameters(p);
+        String uri = "edexlink://pair?v=1&id=" + DEVICE_ID + "&n=Fake%20laptop&fp=" + laptopFp + "&c=" + CODE + "&p=47820&h=10.0.2.2";
+        System.out.println("URI " + uri); System.out.flush();
+        new Thread(FakeLaptop::commands).start();
+        while (true) { Socket s = ss.accept(); new Thread(() -> handle((SSLSocket) s)).start(); }
+    }
+
+    static void send(OutputStream o, String json) throws IOException {
+        byte[] b = json.getBytes(StandardCharsets.UTF_8);
+        synchronized (o) { DataOutputStream d = new DataOutputStream(o); d.writeInt(b.length + 1); d.writeByte(0x4A); d.write(b); d.flush(); }
+        System.out.println("  -> " + json);
+    }
+    static void reliable(String t, String body) throws IOException {
+        if (activeOut == null) { System.out.println("no link"); return; }
+        long seq = nextSeq++;
+        try { send(activeOut, "{\"t\":\"" + t + "\",\"seq\":" + seq + ",\"ack\":" + lastRx + ",\"b\":" + body + "}"); }
+        catch (IOException e) { nextSeq = seq; activeOut = null; throw e; } // no outbox here: keep seq contiguous
+    }
+    static void binary(OutputStream o, String header, byte[] data, int off, int len) throws IOException {
+        byte[] h = header.getBytes(StandardCharsets.UTF_8);
+        synchronized (o) { DataOutputStream d = new DataOutputStream(o); d.writeInt(1 + 4 + h.length + len); d.writeByte(0x42); d.writeInt(h.length); d.write(h); d.write(data, off, len); d.flush(); }
+    }
+    /** Commands from /tmp/fakelaptop/cmd (one per line, file is cleared after reading). */
+    static void commands() {
+        File f = new File("cmd");
+        while (true) {
+            try {
+                Thread.sleep(700);
+                if (!f.exists() || f.length() == 0) continue;
+                List<String> lines = java.nio.file.Files.readAllLines(f.toPath()); new FileWriter(f).close();
+                for (String l : lines) {
+                    String[] a = l.trim().split(" ", 2); if (a[0].isEmpty()) continue;
+                    System.out.println("CMD " + l);
+                    switch (a[0]) {
+                        case "clip": reliable("clip.set", "{\"text\":\"" + a[1] + "\",\"time\":1}"); break;
+                        case "ring": reliable("find.ring", "{\"on\":" + a[1] + "}"); break;
+                        case "dismiss": reliable("notif.dismiss", "{\"key\":\"" + a[1] + "\"}"); break;
+                        case "action": { String[] r = a[1].split(" ", 3); reliable("notif.action", "{\"key\":\"" + r[0] + "\",\"action\":\"" + r[1] + "\",\"text\":" + (r.length > 2 ? "\"" + r[2] + "\"" : "null") + "}"); break; }
+                        case "media": reliable("media.state", "{\"sessions\":[{\"id\":\"spotify\",\"app\":\"Spotify\",\"title\":\"Laptop song\",\"artist\":\"Artist\",\"album\":\"\",\"playing\":true,\"position_ms\":0,\"duration_ms\":1000,\"can\":[\"play\",\"pause\",\"next\",\"prev\"]}]}"); break;
+                        case "file": {
+                            outFile = new File(a[1]); outId = String.format("%032x", new java.math.BigInteger(1, sha(String.valueOf(System.nanoTime()).getBytes())).shiftRight(128));
+                            byte[] all = java.nio.file.Files.readAllBytes(outFile.toPath());
+                            reliable("file.offer", "{\"xfer_id\":\"" + outId + "\",\"name\":\"" + outFile.getName() + "\",\"size\":" + all.length + ",\"mime\":\"application/octet-stream\",\"sha256\":\"" + hex(sha(all)) + "\",\"mtime\":1}");
+                            break;
+                        }
+                        case "dropat": dropAt = Long.parseLong(a[1]); break;
+                        case "drop": if (activeSock != null) activeSock.close(); break;
+                    }
+                }
+            } catch (Exception e) { System.out.println("cmd error: " + e); }
+        }
+    }
+    static void sendFileFrom(OutputStream out, long offset) {
+        new Thread(() -> { try {
+            byte[] all = java.nio.file.Files.readAllBytes(outFile.toPath());
+            long off = offset;
+            while (off < all.length) {
+                int n = (int) Math.min(262144, all.length - off);
+                binary(out, "{\"xfer_id\":\"" + outId + "\",\"offset\":" + off + "}", all, (int) off, n);
+                off += n;
+                if (dropAt > 0 && off >= dropAt) { System.out.println("DROP mid-transfer at " + off); dropAt = -1; activeSock.close(); return; }
+            }
+            System.out.println("file chunks sent up to " + off);
+        } catch (Exception e) { System.out.println("send file: " + e); } }).start();
+    }
+    static String field(String json, String k) {
+        Matcher m = Pattern.compile("\"" + k + "\":(\"[^\"]*\"|-?\\d+|true|false)").matcher(json);
+        if (!m.find()) return null; String v = m.group(1); return v.startsWith("\"") ? v.substring(1, v.length() - 1) : v;
+    }
+
+    static void handle(SSLSocket s) {
+        try {
+            s.startHandshake();
+            System.out.println("TLS ok alpn=" + s.getApplicationProtocol() + " proto=" + s.getSession().getProtocol() + " phoneFp=" + phoneFp);
+            DataInputStream in = new DataInputStream(new BufferedInputStream(s.getInputStream()));
+            OutputStream out = s.getOutputStream();
+            activeOut = out; activeSock = s;
+            long started = System.currentTimeMillis();
+            boolean helloSeen = false;
+            while (true) {
+                if (dropAfterMs > 0 && helloSeen && System.currentTimeMillis() - started > dropAfterMs) { System.out.println("DROP link (test)"); dropAfterMs = 0; s.close(); return; }
+                int len = in.readInt(); byte kind = in.readByte(); byte[] pl = new byte[len - 1]; in.readFully(pl);
+                if (kind == 0x42) {
+                    int hl = ((pl[0] & 0xff) << 24) | ((pl[1] & 0xff) << 16) | ((pl[2] & 0xff) << 8) | (pl[3] & 0xff);
+                    String h = new String(pl, 4, hl, StandardCharsets.UTF_8); String id = field(h, "xfer_id"); long off = Long.parseLong(field(h, "offset"));
+                    long have = received.getOrDefault(id, 0L);
+                    if (off == have) {
+                        try (FileOutputStream fo = new FileOutputStream("recv-" + id, true)) { fo.write(pl, 4 + hl, pl.length - 4 - hl); }
+                        have += pl.length - 4 - hl; received.put(id, have);
+                    }
+                    String[] o = offers.get(id); long size = Long.parseLong(o[1]);
+                    if (have == size || have % 1048576 < 262144) reliable("file.progress", "{\"xfer_id\":\"" + id + "\",\"received\":" + have + "}");
+                    if (have == size) {
+                        boolean ok = hex(sha(java.nio.file.Files.readAllBytes(new File("recv-" + id).toPath()))).equals(o[2]);
+                        System.out.println("FILE RECEIVED " + o[0] + " " + size + " bytes sha " + (ok ? "OK" : "MISMATCH"));
+                        reliable("file.done", "{\"xfer_id\":\"" + id + "\",\"ok\":" + ok + ",\"error\":" + (ok ? "null" : "\"sha256\"") + "}");
+                    }
+                    continue;
+                }
+                String json = new String(pl, StandardCharsets.UTF_8);
+                System.out.println("<-  " + json);
+                String t = field(json, "t");
+                String seqS = field(json, "seq");
+                if (seqS != null && Long.parseLong(seqS) > 0) {
+                    long seq = Long.parseLong(seqS);
+                    if (seq == lastRx + 1) lastRx = seq;
+                    send(out, "{\"t\":\"ack\",\"ack\":" + lastRx + ",\"b\":{}}");
+                }
+                switch (t) {
+                    case "pair.request": {
+                        if (!CODE.equals(field(json, "code"))) { send(out, "{\"t\":\"pair.result\",\"b\":{\"ok\":false,\"error\":\"code\"}}"); s.close(); return; }
+                        byte[] lf = Base64.getUrlDecoder().decode(laptopFp), pf = Base64.getUrlDecoder().decode(phoneFp);
+                        byte[] d = sha("edexlink-sas-v1".getBytes(), lf, pf, CODE.getBytes(StandardCharsets.UTF_8));
+                        long n = ((d[0] & 0xffL) << 24) | ((d[1] & 0xffL) << 16) | ((d[2] & 0xffL) << 8) | (d[3] & 0xffL);
+                        System.out.println("SAS " + String.format("%06d", n % 1000000));
+                        Thread.sleep(3000);
+                        byte[] lo = lf, hi = pf; if (Arrays.compareUnsigned(lf, pf) > 0) { lo = pf; hi = lf; }
+                        String pairId = hex(sha(lo, hi));
+                        send(out, "{\"t\":\"pair.result\",\"b\":{\"ok\":true,\"device_id\":\"" + DEVICE_ID + "\",\"name\":\"Fake laptop\",\"session\":\"" + session + "\",\"pair_id\":\"" + pairId + "\"}}");
+                        break;
+                    }
+                    case "hello": {
+                        helloSeen = true; started = System.currentTimeMillis();
+                        send(out, "{\"t\":\"hello\",\"b\":{\"proto\":1,\"min_proto\":1,\"device_id\":\"" + DEVICE_ID + "\",\"name\":\"Fake laptop\",\"kind\":\"laptop\",\"app\":\"fake 1\",\"link\":\"" + field(json, "link") + "\",\"session\":\"" + session + "\",\"last_rx\":" + lastRx + ",\"features\":[\"status\",\"notif\",\"clip\",\"files\",\"find\",\"media\",\"calls\",\"texts\"]}}");
+                        if (!session.equals(field(json, "session"))) System.out.println("SESSION MISMATCH (phone " + field(json, "session") + ")");
+                        send(out, "{\"t\":\"link.candidates\",\"b\":{\"lan\":[{\"host\":\"10.0.2.2\",\"port\":47820}]}}");
+                        send(out, "{\"t\":\"link.use\",\"b\":{\"link\":\"" + field(json, "link") + "\"}}");
+                        if (outFile != null && phoneHas >= 0 && phoneHas < outFile.length()) { System.out.println("RESUME file from " + phoneHas); sendFileFrom(out, phoneHas); }
+                        break;
+                    }
+                    case "ping": send(out, "{\"t\":\"pong\",\"b\":{\"n\":" + field(json, "n") + "}}"); break;
+                    case "file.offer": {
+                        String id = field(json, "xfer_id"); offers.put(id, new String[]{field(json, "name"), field(json, "size"), field(json, "sha256")});
+                        long have = new File("recv-" + id).length(); received.put(id, have);
+                        reliable("file.accept", "{\"xfer_id\":\"" + id + "\",\"offset\":" + have + "}"); break;
+                    }
+                    case "file.accept": phoneHas = Long.parseLong(field(json, "offset")); sendFileFrom(out, phoneHas); break;
+                    case "file.progress": if (field(json, "xfer_id").equals(outId)) phoneHas = Long.parseLong(field(json, "received")); break;
+                    case "file.done": System.out.println("PHONE file.done " + json); break;
+                    default: break;
+                }
+            }
+        } catch (EOFException e) { System.out.println("link closed by phone");
+        } catch (Exception e) { System.out.println("link error: " + e); }
+    }
+}

@@ -130,6 +130,7 @@ dependencies {
     implementation(project(":core:preferences"))
     implementation(project(":edex:wallpaper"))
     implementation(project(":edex:aetheris"))
+    implementation(project(":edex:link"))
     implementation(project(":data:applications"))
     implementation(project(":data:appshortcuts"))
     implementation(project(":data:calculator"))
