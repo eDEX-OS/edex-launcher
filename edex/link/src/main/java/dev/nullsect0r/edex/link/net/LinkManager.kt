@@ -50,7 +50,7 @@ class LinkManager(
     private val store = LinkStore.get(context)
     private val identity = DeviceIdentity.get(context)
     private val relay = RelayDialer(identity)
-    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO + kotlinx.coroutines.CoroutineExceptionHandler { _, e -> android.util.Log.w("EdexLink", "uncaught", e) })
     private val wake = Channel<Unit>(Channel.CONFLATED)
     private val mdnsHosts = MutableStateFlow<List<Pair<String, Int>>>(emptyList())
 

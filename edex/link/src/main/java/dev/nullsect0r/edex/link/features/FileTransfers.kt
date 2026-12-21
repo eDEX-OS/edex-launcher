@@ -17,6 +17,7 @@ import android.util.Log
 import androidx.core.app.NotificationCompat
 import dev.nullsect0r.edex.link.net.LinkSession
 import dev.nullsect0r.edex.link.proto.Crypto
+import kotlinx.coroutines.CoroutineExceptionHandler
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -36,7 +37,7 @@ import java.security.MessageDigest
 import java.util.concurrent.ConcurrentHashMap
 
 class FileTransfers(private val context: Context, private val session: LinkSession, private val enabled: () -> Boolean) {
-    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO + CoroutineExceptionHandler { _, e -> Log.w("EdexLink", "file transfer", e) })
     private val outDir = File(context.cacheDir, "edexlink-out").apply { mkdirs() }
     private val inDir = File(context.cacheDir, "edexlink-in").apply { mkdirs() }
 
@@ -68,10 +69,13 @@ class FileTransfers(private val context: Context, private val session: LinkSessi
         val id = Crypto.randomId()
         val copy = File(outDir, id)
         val md = MessageDigest.getInstance("SHA-256")
-        cr.openInputStream(uri)?.use { input -> copy.outputStream().use { out ->
-            val buf = ByteArray(256 * 1024)
-            while (true) { val n = input.read(buf); if (n < 0) break; md.update(buf, 0, n); out.write(buf, 0, n) }
-        } } ?: return@launch
+        val copied = runCatching {
+            cr.openInputStream(uri)?.use { input -> copy.outputStream().use { out ->
+                val buf = ByteArray(256 * 1024)
+                while (true) { val n = input.read(buf); if (n < 0) break; md.update(buf, 0, n); out.write(buf, 0, n) }
+            } } != null
+        }.onFailure { Log.w("EdexLink", "share: can't read $uri", it) }.getOrDefault(false)
+        if (!copied) { copy.delete(); notify(id.hashCode(), "Couldn't read $name", 0, 0); return@launch }
         val o = Outgoing(id, copy, name, cr.getType(uri) ?: "application/octet-stream", copy.length(), Crypto.hex(md.digest()))
         outgoing[id] = o
         notify(id.hashCode(), "Sending $name", 0, o.size)

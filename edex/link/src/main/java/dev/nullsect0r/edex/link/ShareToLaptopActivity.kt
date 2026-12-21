@@ -13,8 +13,7 @@ class ShareToLaptopActivity : Activity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         if (!LinkRuntime.paired(this)) { toast("Pair eDEX Link with your laptop first"); finish(); return }
-        LinkService.start(this)
-        val f = LinkRuntime.features
+        val f = LinkRuntime.ensure(this)
         if (f == null) { toast("eDEX Link isn't running"); finish(); return }
         val uris: List<Uri> = when (intent?.action) {
             Intent.ACTION_SEND -> listOfNotNull(stream(intent))

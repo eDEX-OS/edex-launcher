@@ -30,7 +30,7 @@ class FindPhone(private val context: Context, private val session: LinkSession) 
     private var player: MediaPlayer? = null
     private var torch: Job? = null
     private var savedVolume = -1
-    private val scope = CoroutineScope(Dispatchers.Default)
+    private val scope = CoroutineScope(Dispatchers.Default + kotlinx.coroutines.CoroutineExceptionHandler { _, e -> android.util.Log.w("EdexLink", "uncaught", e) })
 
     val ringing get() = player != null
 

@@ -13,7 +13,7 @@ class SendClipboardActivity : Activity() {
         if (!hasFocus) return
         val text = getSystemService(ClipboardManager::class.java).primaryClip?.takeIf { it.itemCount > 0 }
             ?.getItemAt(0)?.coerceToText(this)?.toString()
-        val f = LinkRuntime.features
+        val f = LinkRuntime.ensure(this)
         val msg = when {
             text.isNullOrEmpty() -> "The clipboard is empty"
             f == null -> "eDEX Link isn't running"

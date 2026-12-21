@@ -16,7 +16,7 @@ class LinkWidget : AppWidgetProvider() {
     override fun onUpdate(context: Context, manager: AppWidgetManager, ids: IntArray) = refresh(context)
 
     override fun onReceive(context: Context, intent: Intent) {
-        if (intent.action == ACTION_RING) LinkRuntime.features?.find?.ringLaptop(true)
+        if (intent.action == ACTION_RING) LinkRuntime.ensure(context)?.find?.ringLaptop(true)
         super.onReceive(context, intent)
     }
 

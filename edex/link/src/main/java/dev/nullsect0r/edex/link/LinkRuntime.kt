@@ -40,6 +40,14 @@ object LinkRuntime {
         status = LinkStatus(app, m.session).also { it.start() }
     }
 
+    /** For share/clipboard/widget entry points: the service starts asynchronously, so bring the runtime up now. */
+    fun ensure(context: Context): dev.nullsect0r.edex.link.features.LinkFeatures? {
+        if (!paired(context)) return null
+        runCatching { LinkService.start(context) }
+        start(context)
+        return features
+    }
+
     @Synchronized fun stop() {
         status?.stop(); status = null
         features?.stop(); features = null
