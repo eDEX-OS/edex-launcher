@@ -104,7 +104,10 @@ data class PairUri(
 
         /** Null when it isn't a valid v1 pairing URI. */
         fun parse(uri: String): PairUri? = runCatching {
-            val q = uri.trim().removePrefix("edexlink://pair?").takeIf { it != uri.trim() } ?: return null
+            // Chat apps can strip the custom scheme, so "pair?v=1&…" and a bare "v=1&…" are accepted too.
+            val t = uri.trim()
+            val q = listOf("edexlink://pair?", "//pair?", "pair?").firstOrNull { t.startsWith(it) }?.let { t.removePrefix(it) }
+                ?: t.takeIf { it.startsWith("v=") } ?: return null
             var v: String? = null; var id = ""; var n = ""; var fp = ""; var c = ""; var p = Link.PORT
             var hosts = emptyList<String>(); var bt: String? = null; var r: String? = null
             for (kv in q.split('&').filter { it.isNotEmpty() }) {
