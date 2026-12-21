@@ -16,7 +16,7 @@ class LinkWidget : AppWidgetProvider() {
     override fun onUpdate(context: Context, manager: AppWidgetManager, ids: IntArray) = refresh(context)
 
     override fun onReceive(context: Context, intent: Intent) {
-        if (intent.action == ACTION_RING) LinkRuntime.ensure(context)?.find?.ringLaptop(true)
+        if (intent.action == ACTION_RING) LinkRuntime.ensure(context)?.find?.toggleLaptopRing()
         super.onReceive(context, intent)
     }
 
@@ -47,6 +47,7 @@ class LinkWidget : AppWidgetProvider() {
                 setOnClickPendingIntent(R.id.link_widget_root, open)
                 setOnClickPendingIntent(R.id.link_widget_clip, clip)
                 setOnClickPendingIntent(R.id.link_widget_ring, ring)
+                setTextViewText(R.id.link_widget_ring, if (LinkRuntime.features?.find?.laptopRinging?.value == true) "STOP" else "RING")
             }
             manager.updateAppWidget(ids, views)
         }

@@ -21,6 +21,7 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.serialization.json.JsonPrimitive
@@ -74,8 +75,25 @@ class FindPhone(private val context: Context, private val session: LinkSession) 
 
     private fun report() = session.send("find.state", buildJsonObject { put("ringing", JsonPrimitive(ringing)) })
 
+    /** Whether the laptop is ringing: set when we ask, corrected by its find.state, cleared after its 30 s limit. */
+    val laptopRinging = MutableStateFlow(false)
+    private var laptopTimeout: Job? = null
+
     /** Ring the laptop (the reverse direction). */
-    fun ringLaptop(on: Boolean) = session.send("find.ring", buildJsonObject { put("on", JsonPrimitive(on)) })
+    fun ringLaptop(on: Boolean) {
+        session.send("find.ring", buildJsonObject { put("on", JsonPrimitive(on)) })
+        setLaptopRinging(on)
+    }
+
+    fun toggleLaptopRing() = ringLaptop(!laptopRinging.value)
+
+    fun onLaptopState(ringing: Boolean) = setLaptopRinging(ringing)
+
+    private fun setLaptopRinging(on: Boolean) {
+        laptopTimeout?.cancel()
+        laptopRinging.value = on
+        if (on) laptopTimeout = scope.launch { delay(35_000); laptopRinging.value = false }
+    }
 
     private fun showNotification() {
         val nm = context.getSystemService(NotificationManager::class.java)

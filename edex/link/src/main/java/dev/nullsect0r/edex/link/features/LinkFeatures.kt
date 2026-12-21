@@ -52,12 +52,13 @@ class LinkFeatures(private val context: Context, private val session: LinkSessio
             env.t == "notif.action" || env.t == "notif.dismiss" -> notif.handle(env.t, b)
             env.t == "call.silence" -> calls.silence()
             env.t == "find.ring" -> if (on(LinkFeature.FindPhone)) find.set(b["on"]?.jsonPrimitive?.content == "true")
+            env.t == "find.state" -> find.onLaptopState(b["ringing"]?.jsonPrimitive?.content == "true")
             env.t == "clip.set" -> clip.onSet(b)
             env.t.startsWith("file.") -> files.handle(env.t, b)
             env.t == "media.state" -> media.showLaptop(b)
             env.t == "media.control" -> if (on(LinkFeature.Media)) media.control(b)
             env.t.startsWith("text.") -> texts.handle(env.t, b)
-            else -> {} // status.laptop, find.state …: shown in later UI
+            else -> {} // status.laptop …: shown in later UI
         }
     }
 

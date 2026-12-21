@@ -270,8 +270,11 @@ fun LinkSettingsScreen() {
                     onClick = { enterLink = true },
                 )
                 if (p != null && linkState is dev.nullsect0r.edex.link.net.LinkState.Connected) {
-                    Preference(title = "Ring the laptop", summary = "Plays a sound on the laptop to find it",
-                        onClick = { dev.nullsect0r.edex.link.LinkRuntime.features?.find?.ringLaptop(true) })
+                    val find = dev.nullsect0r.edex.link.LinkRuntime.features?.find
+                    val laptopRinging by (find?.laptopRinging ?: kotlinx.coroutines.flow.MutableStateFlow(false)).collectAsState()
+                    Preference(title = if (laptopRinging) "Stop the laptop ringing" else "Ring the laptop",
+                        summary = if (laptopRinging) "The laptop is ringing" else "Plays a sound on the laptop to find it",
+                        onClick = { find?.toggleLaptopRing() })
                     Preference(title = "Send clipboard to the laptop",
                         onClick = { context.startActivity(android.content.Intent(context, dev.nullsect0r.edex.link.SendClipboardActivity::class.java)) })
                 }

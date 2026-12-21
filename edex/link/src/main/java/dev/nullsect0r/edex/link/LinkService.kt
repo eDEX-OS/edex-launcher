@@ -65,6 +65,9 @@ class LinkService : Service() {
                 runCatching { LinkWidget.refresh(this@LinkService, st) }
             }
         }
+        scope.launch {
+            LinkRuntime.features?.find?.laptopRinging?.collect { runCatching { LinkWidget.refresh(this@LinkService) } }
+        }
     }
 
     override fun onDestroy() {
