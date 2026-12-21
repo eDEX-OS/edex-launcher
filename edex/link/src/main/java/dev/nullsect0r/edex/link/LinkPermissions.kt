@@ -14,6 +14,7 @@ import androidx.core.content.ContextCompat
 import androidx.core.app.NotificationManagerCompat
 
 object LinkPermissions {
+    const val LOCAL_NETWORK = "android.permission.ACCESS_LOCAL_NETWORK"
     /** True when this build declares the SMS permissions (GitHub build); the Play build doesn't. */
     fun smsAvailable(context: Context): Boolean = runCatching {
         val info = context.packageManager.getPackageInfo(context.packageName, PackageManager.GET_PERMISSIONS)
@@ -55,6 +56,7 @@ object LinkPermissions {
         Manifest.permission.BLUETOOTH_SCAN, Manifest.permission.BLUETOOTH_CONNECT,
         Manifest.permission.BLUETOOTH_ADVERTISE -> "Nearby devices (Bluetooth)"
         Manifest.permission.NEARBY_WIFI_DEVICES -> "Nearby Wi-Fi devices"
+        LOCAL_NETWORK -> "Local network"
         Manifest.permission.POST_NOTIFICATIONS -> "Notifications"
         Manifest.permission.READ_PHONE_STATE -> "Phone (call state)"
         Manifest.permission.READ_SMS, Manifest.permission.SEND_SMS, Manifest.permission.RECEIVE_SMS -> "SMS"

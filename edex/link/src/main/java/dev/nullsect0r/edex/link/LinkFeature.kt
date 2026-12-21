@@ -27,6 +27,9 @@ enum class LinkFeature(
         { buildList {
             if (Build.VERSION.SDK_INT >= 31) { add(Manifest.permission.BLUETOOTH_SCAN); add(Manifest.permission.BLUETOOTH_CONNECT); add(Manifest.permission.BLUETOOTH_ADVERTISE) }
             if (Build.VERSION.SDK_INT >= 33) { add(Manifest.permission.NEARBY_WIFI_DEVICES); add(Manifest.permission.POST_NOTIFICATIONS) }
+            // Android 17: dialling the laptop on the home network and mDNS discovery need this; without it
+            // LAN sockets fail on the phone and the link stays on Tailscale or the relay.
+            if (Build.VERSION.SDK_INT >= 37) add(LinkPermissions.LOCAL_NETWORK)
         } },
         special = listOf(SpecialAccess.BatteryOptimization),
         defaultOn = true,

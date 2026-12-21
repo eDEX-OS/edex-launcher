@@ -29,9 +29,11 @@ import java.util.concurrent.TimeoutException
 
 object TcpDialer {
     /** Connects and runs TLS (pinned). [link] is "lan", "tailnet" or "p2p". */
-    fun dial(tls: LinkTls, link: String, host: String, port: Int, timeoutMs: Int = 4000): LinkConnection {
+    /** [network]: bind to this network (LAN dials go straight over Wi-Fi even when a VPN would route them). */
+    fun dial(tls: LinkTls, link: String, host: String, port: Int, timeoutMs: Int = 4000, network: android.net.Network? = null): LinkConnection {
         val plain = Socket()
         try {
+            network?.let { n -> runCatching { n.bindSocket(plain) } }
             plain.connect(InetSocketAddress(host, port), timeoutMs)
             plain.tcpNoDelay = true
             plain.soTimeout = 0

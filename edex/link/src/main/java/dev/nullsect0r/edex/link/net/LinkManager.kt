@@ -97,11 +97,42 @@ class LinkManager(
         override fun onLost(network: Network) { wake.trySend(Unit) }
     }
 
+    /**
+     * Local networks (Wi-Fi or Ethernet, never the VPN), watched directly: with Tailscale on, the default
+     * network is the VPN and doesn't change when the phone joins another Wi-Fi. Any change of local network
+     * or of its addresses restarts mDNS, forgets old mDNS hits and dials again. LAN sockets are bound to it.
+     */
+    @Volatile private var localNet: Network? = null
+    private val localAddrs = java.util.concurrent.ConcurrentHashMap<Network, List<java.net.InetAddress>>()
+    private val localCallback = object : ConnectivityManager.NetworkCallback() {
+        override fun onAvailable(network: Network) { localNet = network; localChanged() }
+        override fun onLost(network: Network) {
+            localAddrs.remove(network)
+            if (localNet == network) localNet = null
+            localChanged()
+        }
+        override fun onLinkPropertiesChanged(network: Network, lp: android.net.LinkProperties) {
+            val addrs = lp.linkAddresses.map { it.address }
+            if (localAddrs.put(network, addrs) != addrs) { localNet = network; localChanged() }
+        }
+    }
+
+    private fun localChanged() {
+        mdnsHosts.value = emptyList()
+        scope.launch { stopMdns(); startMdns() }
+        wake.trySend(Unit)
+    }
+
     private var nsd: NsdManager.DiscoveryListener? = null
 
     fun start() {
         val cm = context.getSystemService(ConnectivityManager::class.java)
         runCatching { cm.registerDefaultNetworkCallback(netCallback) }
+        runCatching {
+            cm.registerNetworkCallback(android.net.NetworkRequest.Builder()
+                .addTransportType(NetworkCapabilities.TRANSPORT_WIFI).addTransportType(NetworkCapabilities.TRANSPORT_ETHERNET)
+                .addCapability(NetworkCapabilities.NET_CAPABILITY_NOT_VPN).build(), localCallback)
+        }
         startMdns()
         BlePresence.onSeen = { wake.trySend(Unit) }
         BlePresence.start(context)
@@ -118,6 +149,7 @@ class LinkManager(
 
     fun stop() {
         runCatching { context.getSystemService(ConnectivityManager::class.java).unregisterNetworkCallback(netCallback) }
+        runCatching { context.getSystemService(ConnectivityManager::class.java).unregisterNetworkCallback(localCallback) }
         stopMdns()
         BlePresence.onSeen = null
         BlePresence.stop(context)
@@ -125,7 +157,7 @@ class LinkManager(
         scope.cancel()
     }
 
-    private fun startMdns() {
+    @Synchronized private fun startMdns() {
         val nm = context.getSystemService(NsdManager::class.java) ?: return
         val l = object : NsdManager.DiscoveryListener {
             override fun onStartDiscoveryFailed(t: String?, e: Int) {}
@@ -150,7 +182,7 @@ class LinkManager(
         runCatching { nm.discoverServices(Link.MDNS_TYPE, NsdManager.PROTOCOL_DNS_SD, l); nsd = l }
     }
 
-    private fun stopMdns() {
+    @Synchronized private fun stopMdns() {
         nsd?.let { l -> runCatching { context.getSystemService(NsdManager::class.java)?.stopServiceDiscovery(l) } }
         nsd = null
     }
@@ -271,7 +303,8 @@ class LinkManager(
     private fun tryTcp(tls: LinkTls, list: List<Candidate>): Boolean {
         for (c in list) {
             _state.value = LinkState.Connecting(c.link)
-            val ok = runCatching { session.attach(TcpDialer.dial(tls, c.link, c.host, c.port)); true }
+            val net = if (c.link == "lan") localNet else null
+            val ok = runCatching { session.attach(TcpDialer.dial(tls, c.link, c.host, c.port, network = net)); true }
                 .onFailure { Log.d("EdexLink", "${c.link} ${c.host}: ${it.message}") }.getOrDefault(false)
             if (ok) return true
         }

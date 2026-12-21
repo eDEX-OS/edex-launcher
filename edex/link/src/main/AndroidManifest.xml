@@ -14,6 +14,8 @@
     <!-- Wi-Fi Direct / local-only hotspot for big transfers. Never used to derive location. -->
     <uses-permission android:name="android.permission.NEARBY_WIFI_DEVICES" android:usesPermissionFlags="neverForLocation"
         tools:targetApi="tiramisu" />
+    <!-- Android 17: connecting to the laptop on the home network (LAN sockets, mDNS). -->
+    <uses-permission android:name="android.permission.ACCESS_LOCAL_NETWORK" />
     <uses-permission android:name="android.permission.ACCESS_WIFI_STATE" />
     <uses-permission android:name="android.permission.CHANGE_WIFI_STATE" />
     <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
