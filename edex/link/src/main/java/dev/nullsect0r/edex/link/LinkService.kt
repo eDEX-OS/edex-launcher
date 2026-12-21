@@ -28,7 +28,8 @@ class LinkService : Service() {
         if (intent?.action == ACTION_STOP) {
             stopSelf(); return START_NOT_STICKY
         }
-        val n = notification(this, getString(if (LinkSettings.get(this).offer.value == null) R.string.link_status_unpaired else R.string.link_status_waiting))
+        // Repeated starts (share, widget, launcher) re-post this: show the live state, not a placeholder.
+        val n = notification(this, if (!LinkRuntime.paired(this)) getString(R.string.link_status_unpaired) else statusText(LinkRuntime.state.value))
         try {
             ServiceCompat.startForeground(
                 this, NOTIFICATION_ID, n,
@@ -49,18 +50,20 @@ class LinkService : Service() {
     private val scope = kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.SupervisorJob() + kotlinx.coroutines.Dispatchers.Main + kotlinx.coroutines.CoroutineExceptionHandler { _, e -> android.util.Log.w("EdexLink", "uncaught", e) })
     private var watching = false
 
+    private fun statusText(st: dev.nullsect0r.edex.link.net.LinkState) = when (st) {
+        is dev.nullsect0r.edex.link.net.LinkState.Unpaired -> getString(R.string.link_status_unpaired)
+        is dev.nullsect0r.edex.link.net.LinkState.Offline -> getString(R.string.link_status_waiting)
+        is dev.nullsect0r.edex.link.net.LinkState.Connecting -> "Connecting (${label(st.link)})…"
+        is dev.nullsect0r.edex.link.net.LinkState.Connected -> "Connected · " + label(st.active)
+    }
+
     /** Keeps the persistent notification in step with the connection state. */
     private fun watchState() {
         if (watching) return
         watching = true
         scope.launch {
             LinkRuntime.state.collect { st ->
-                val text = when (st) {
-                    is dev.nullsect0r.edex.link.net.LinkState.Unpaired -> getString(R.string.link_status_unpaired)
-                    is dev.nullsect0r.edex.link.net.LinkState.Offline -> getString(R.string.link_status_waiting)
-                    is dev.nullsect0r.edex.link.net.LinkState.Connecting -> "Connecting (${label(st.link)})…"
-                    is dev.nullsect0r.edex.link.net.LinkState.Connected -> "Connected · " + label(st.active)
-                }
+                val text = statusText(st)
                 getSystemService(NotificationManager::class.java).notify(NOTIFICATION_ID, notification(this@LinkService, text))
                 runCatching { LinkWidget.refresh(this@LinkService, st) }
             }

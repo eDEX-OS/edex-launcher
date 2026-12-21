@@ -10,6 +10,7 @@ not recruit testers** (PLAN M5). Uploads happen only after Ari says so.
   committed). Enrol in Play App Signing; this key is only the upload key (resettable via Play support).
 - `versionCode` = X·10000 + Y·100 + Z (`VERSION_CODE_OVERRIDE` in CI); 0.1.0 = 100 (101 = the first AAB actually released; 100 was spent on a rejected upload).
 - QUERY_ALL_PACKAGES demo video: https://github.com/eDEX-OS/edex-launcher/releases/download/store-assets/edex-launcher-app-list-demo.mp4
+- FOREGROUND_SERVICE_CONNECTED_DEVICE demo video ("Continuous data transfer to an external device"): https://github.com/eDEX-OS/edex-launcher/releases/download/store-assets/edex-link-connected-device-demo.mp4
 - The `play` flavour removes `MANAGE_EXTERNAL_STORAGE` and `REQUEST_INSTALL_PACKAGES`
   (`app/app/src/play/AndroidManifest.xml`). The GitHub/`default` build keeps them.
 
