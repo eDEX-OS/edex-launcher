@@ -23,7 +23,12 @@ not recruit testers** (PLAN M5). Uploads happen only after Ari says so.
 | `CALL_PHONE` | Calling a contact from search, only on the user's tap. |
 | Accessibility service | Removed from the Play build (`app/app/src/play/AndroidManifest.xml`); gesture lock/recents need it, so those gestures are unavailable there. |
 | `INTERACT_ACROSS_PROFILES` | Removed from the Play build (enterprise-only permission). |
-| Notification listener | Media widget and badges, user-enabled. Declared in the app content form. |
+| Notification listener | Media widget and badges, user-enabled; with eDEX Link also mirrors notifications to the user's own paired computer. Declared in the app content form. |
+| `FOREGROUND_SERVICE_CONNECTED_DEVICE` | eDEX Link (0.2.0+): keeps the encrypted connection to the user's own paired computer (Wi-Fi, Bluetooth, Tailscale or relay) so notifications, calls, clipboard and files reach it; user-initiated by pairing, persistent notification shown, stops on unpair. |
+| `READ_PHONE_STATE` | eDEX Link call alerts: ringing/idle state shown on the paired computer, user-enabled. |
+| Bluetooth, Nearby Wi-Fi devices, local network | eDEX Link transports to the user's own computer; `neverForLocation`. |
+| Camera | Scanning the eDEX Link pairing QR code. |
+| SMS | GitHub build only (not in the Play build). |
 
 ## Data safety
 - **Data collected**: none by the developer. No analytics, no ads, no crash upload (the crash reporter is
@@ -31,6 +36,8 @@ not recruit testers** (PLAN M5). Uploads happen only after Ari says so.
 - **Data shared**: none with the developer. Optional third-party services the user turns on:
   weather provider (location), Wikipedia/web search (search terms), map tiles (location), and, only after
   pairing, the user's own Aetheris server (chat messages the user types). Encrypted in transit (HTTPS).
+  eDEX Link sends user-chosen data only to the user's own paired computer, end-to-end encrypted (TLS 1.3,
+  pinned keys); the optional relay forwards ciphertext only. End-to-end encrypted, so not "collected".
 - **Data deletion**: everything is on the device; uninstalling deletes it. Aetheris: unpair in the app and
   remove the device on the Aetheris website.
 
