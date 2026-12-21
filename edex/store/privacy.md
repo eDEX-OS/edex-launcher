@@ -15,7 +15,7 @@ eDEX Link (optional). When you pair the launcher with your own computer running 
 what you switch on (notifications and replies, clipboard text, files you share, call and media status,
 battery level, and in the GitHub build text messages) straight to that computer, encrypted end to end
 with TLS 1.3 and keys pinned when you pair. If the two can't reach each other directly, the encrypted
-stream passes through a relay at link-relay.aricummings.com that can't read it and stores nothing.
+stream passes through a relay at link-relay.aricummings.com that can't read it, stores nothing and keeps no logs of its content.
 Unpairing or switching a feature off stops it.
 
 Uninstalling the app deletes all its data. Questions: contact@aricummings.com, or open an issue at
