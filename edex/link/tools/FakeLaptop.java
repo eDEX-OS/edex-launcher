@@ -171,7 +171,8 @@ public class FakeLaptop {
                         helloSeen = true; started = System.currentTimeMillis();
                         send(out, "{\"t\":\"hello\",\"b\":{\"proto\":1,\"min_proto\":1,\"device_id\":\"" + DEVICE_ID + "\",\"name\":\"Fake laptop\",\"kind\":\"laptop\",\"app\":\"fake 1\",\"link\":\"" + field(json, "link") + "\",\"session\":\"" + session + "\",\"last_rx\":" + lastRx + ",\"features\":[\"status\",\"notif\",\"clip\",\"files\",\"find\",\"media\",\"calls\",\"texts\"]}}");
                         if (!session.equals(field(json, "session"))) System.out.println("SESSION MISMATCH (phone " + field(json, "session") + ")");
-                        send(out, "{\"t\":\"link.candidates\",\"b\":{\"lan\":[{\"host\":\"10.0.2.2\",\"port\":47820}]}}");
+                        send(out, "{\"t\":\"link.candidates\",\"b\":{\"lan\":[{\"host\":\"10.0.2.2\",\"port\":47820}]"
+                            + (System.getProperty("bt") != null ? ",\"bt\":{\"addr\":\"" + System.getProperty("bt") + "\"}" : "") + "}}");
                         send(out, "{\"t\":\"link.use\",\"b\":{\"link\":\"" + field(json, "link") + "\"}}");
                         if (outFile != null && phoneHas >= 0 && phoneHas < outFile.length()) { System.out.println("RESUME file from " + phoneHas); sendFileFrom(out, phoneHas); }
                         break;

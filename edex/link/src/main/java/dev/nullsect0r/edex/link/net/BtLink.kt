@@ -93,6 +93,11 @@ object BtLink {
         return d.bondState == BluetoothDevice.BOND_BONDED || d.createBond()
     }
 
+    /** True when Android already holds a bond with the laptop. */
+    @SuppressLint("MissingPermission")
+    fun bonded(context: Context, address: String): Boolean = permitted(context) &&
+        adapter(context)?.getRemoteDevice(address.uppercase())?.bondState == BluetoothDevice.BOND_BONDED
+
     @SuppressLint("MissingPermission")
     fun unbond(context: Context, address: String) {
         val d = adapter(context)?.getRemoteDevice(address.uppercase()) ?: return

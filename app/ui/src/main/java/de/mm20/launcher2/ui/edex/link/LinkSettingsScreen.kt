@@ -294,6 +294,26 @@ fun LinkSettingsScreen() {
                                 })
                         },
                     )
+                    val btAddr = offer?.bt ?: p.candidates?.let { c -> Regex("\"addr\":\"([^\"]+)\"").find(c)?.groupValues?.get(1) }
+                    val btBonded = remember(refresh, btAddr, message) { btAddr != null && dev.nullsect0r.edex.link.net.BtLink.bonded(context, btAddr) }
+                    Preference(
+                        title = "Pair over Bluetooth",
+                        summary = when {
+                            btAddr == null -> "Available once the laptop has sent its Bluetooth address (connect once first)"
+                            btBonded -> "Paired over Bluetooth"
+                            else -> "Lets eDEX Link use Bluetooth when Wi-Fi isn't there. Both screens show the same code"
+                        },
+                        onClick = {
+                            message = when {
+                                btAddr == null -> "The laptop hasn't sent its Bluetooth address yet. Connect once over Wi-Fi, Tailscale or the relay, then try again."
+                                btBonded -> "Already paired with the laptop over Bluetooth."
+                                !dev.nullsect0r.edex.link.net.BtLink.permitted(context) -> "Allow Nearby devices first (Grant for Connection)."
+                                dev.nullsect0r.edex.link.net.BtLink.bond(context, btAddr) ->
+                                    "Android now shows a 6-digit code. Check that the laptop shows the same code (eDEX notification, or Settings → Bluetooth), then confirm on both."
+                                else -> "Bluetooth pairing couldn't start. Make sure Bluetooth is on and the laptop is nearby."
+                            }
+                        },
+                    )
                     Preference(title = "Unpair laptop", onClick = { confirmUnpair = true })
                 }
             }
