@@ -102,6 +102,8 @@ data class PairUri(
             return out.toString("UTF-8")
         }
 
+        private val BT_ADDRESS = Regex("[0-9A-F]{2}(:[0-9A-F]{2}){5}")
+
         /** Null when it isn't a valid v1 pairing URI. */
         fun parse(uri: String): PairUri? = runCatching {
             // Chat apps can strip the custom scheme, so "pair?v=1&…" and a bare "v=1&…" are accepted too.
@@ -120,7 +122,9 @@ data class PairUri(
                     "c" -> c = unpct(value)
                     "p" -> p = value.toInt()
                     "h" -> hosts = value.split(',').filter { it.isNotEmpty() }.map { unpct(it) }
-                    "bt" -> bt = unpct(value)
+                    // Same rule as BluetoothAdapter.checkBluetoothAddress (that's an Android stub in JVM tests);
+                    // a bad address is dropped rather than failing the whole pairing link.
+                    "bt" -> bt = unpct(value).uppercase().takeIf { BT_ADDRESS.matches(it) }
                     "r" -> r = unpct(value)
                 }
             }

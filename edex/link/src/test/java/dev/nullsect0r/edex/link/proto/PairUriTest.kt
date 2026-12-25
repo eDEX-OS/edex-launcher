@@ -69,6 +69,12 @@ class PairUriTest {
         assertEquals("wss://relay.example/v1", u.relay)
     }
 
+    @Test fun badBtAddressIsDroppedNotFatal() {
+        assertEquals("AA:BB:CC:DD:EE:0F", PairUri.parse("$base&bt=aa%3Abb%3Acc%3Add%3Aee%3A0f")!!.bt)
+        assertNull(PairUri.parse("$base&bt=AA%3ABB%3ACC")!!.bt)
+        assertNull(PairUri.parse("$base&bt=nonsense")!!.bt)
+    }
+
     @Test fun schemeIsCaseSensitive() {
         assertNull(PairUri.parse(base.replace("edexlink://", "EDEXLINK://")))
     }
