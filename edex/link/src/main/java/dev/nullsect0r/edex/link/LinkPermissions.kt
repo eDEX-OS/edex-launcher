@@ -43,6 +43,10 @@ object LinkPermissions {
     fun missingPermissions(context: Context, feature: LinkFeature): List<String> =
         feature.permissions().filter { declared(context, it) }.filterNot { granted(context, it) }
 
+    /** [LinkFeature.optional] permissions this build declares that aren't granted (never block "ready"). */
+    fun missingOptional(context: Context, feature: LinkFeature): List<String> =
+        feature.optional().filter { declared(context, it) }.filterNot { granted(context, it) }
+
     fun missingSpecial(context: Context, feature: LinkFeature): List<SpecialAccess> =
         feature.special.filterNot { granted(context, it) }
 

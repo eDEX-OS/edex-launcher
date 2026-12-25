@@ -2,7 +2,8 @@
 // Call alerts (PROTOCOL §9.8): ringing / offhook / idle from the phone state, the caller's name from the
 // dialer's call notification. The number comes from the phone-state broadcast, which carries it only when
 // READ_CALL_LOG is granted (declared in the GitHub build only; Play sends `number: null`); with READ_CONTACTS
-// the number also gives a name when the dialer's notification has none. call.silence mutes the ringer.
+// the number also gives a name when the dialer's notification has none. call.silence mutes the ringer while a
+// call rings, until that call ends; the mute is remembered across restarts so the ringer is never left muted.
 package dev.nullsect0r.edex.link.features
 
 import android.Manifest
@@ -30,7 +31,14 @@ class CallAlerts(private val context: Context, private val session: LinkSession,
     private val tm = context.getSystemService(TelephonyManager::class.java)
     private val audio = context.getSystemService(AudioManager::class.java)
     private var callback: Any? = null
-    private var mutedRing = false
+    private val prefs = context.getSharedPreferences("edex_link_calls", Context.MODE_PRIVATE)
+    private val main = android.os.Handler(android.os.Looper.getMainLooper())
+    private var pendingRinging: Runnable? = null
+    private var state = TelephonyManager.CALL_STATE_IDLE
+    /** We muted STREAM_RING (call.silence) and haven't unmuted yet; persisted in case the process dies mid-call. */
+    private var mutedRing: Boolean
+        get() = prefs.getBoolean("muted_ring", false)
+        set(v) { prefs.edit().putBoolean("muted_ring", v).apply() }
     @Volatile private var number: String? = null
 
     /** ACTION_PHONE_STATE_CHANGED: EXTRA_INCOMING_NUMBER is present only with READ_CALL_LOG. */
@@ -46,6 +54,8 @@ class CallAlerts(private val context: Context, private val session: LinkSession,
     private var numberRegistered = false
 
     fun start() {
+        // A mute left over from a call that ended while we weren't running.
+        if (mutedRing && runCatching { @Suppress("DEPRECATION") tm.callState }.getOrDefault(TelephonyManager.CALL_STATE_IDLE) == TelephonyManager.CALL_STATE_IDLE) unmute()
         if (ContextCompat.checkSelfPermission(context, Manifest.permission.READ_PHONE_STATE) != PackageManager.PERMISSION_GRANTED) return
         if (granted(Manifest.permission.READ_CALL_LOG)) {
             ContextCompat.registerReceiver(context, numberReceiver, IntentFilter(TelephonyManager.ACTION_PHONE_STATE_CHANGED), ContextCompat.RECEIVER_NOT_EXPORTED)
@@ -74,6 +84,14 @@ class CallAlerts(private val context: Context, private val session: LinkSession,
         callback = null
         if (numberRegistered) runCatching { context.unregisterReceiver(numberReceiver) }
         numberRegistered = false
+        pendingRinging?.let { main.removeCallbacks(it) }; pendingRinging = null
+        unmute()
+    }
+
+    private fun unmute() {
+        if (!mutedRing) return
+        runCatching { audio.adjustStreamVolume(AudioManager.STREAM_RING, AudioManager.ADJUST_UNMUTE, 0) }
+        mutedRing = false
     }
 
     private fun granted(p: String) = ContextCompat.checkSelfPermission(context, p) == PackageManager.PERMISSION_GRANTED
@@ -89,14 +107,17 @@ class CallAlerts(private val context: Context, private val session: LinkSession,
         ?.notification?.extras?.getCharSequence(Notification.EXTRA_TITLE)?.toString()
 
     private fun report(state: Int) {
-        if (state == TelephonyManager.CALL_STATE_IDLE && mutedRing) {
-            runCatching { audio.adjustStreamVolume(AudioManager.STREAM_RING, AudioManager.ADJUST_UNMUTE, 0) }
-            mutedRing = false
-        }
+        this.state = state
+        // A "ringing" still waiting for the caller's name must not arrive after the call was answered or ended.
+        pendingRinging?.let { main.removeCallbacks(it) }; pendingRinging = null
+        if (state == TelephonyManager.CALL_STATE_IDLE) unmute()
         if (!enabled() || !session.peerSupports("calls")) return
         val s = when (state) { TelephonyManager.CALL_STATE_RINGING -> "ringing"; TelephonyManager.CALL_STATE_OFFHOOK -> "offhook"; else -> "idle" }
         // The dialer posts its call notification (the caller's name) a moment after the state changes.
-        if (s == "ringing") { android.os.Handler(android.os.Looper.getMainLooper()).postDelayed({ sendState(s) }, 800); return }
+        if (s == "ringing") {
+            val r = Runnable { pendingRinging = null; if (this.state == TelephonyManager.CALL_STATE_RINGING) sendState(s) }
+            pendingRinging = r; main.postDelayed(r, 800); return
+        }
         sendState(s)
     }
 
@@ -109,8 +130,9 @@ class CallAlerts(private val context: Context, private val session: LinkSession,
         })
     }
 
-    /** call.silence: mute the ringer until the call ends. */
-    fun silence() {
-        mutedRing = runCatching { audio.adjustStreamVolume(AudioManager.STREAM_RING, AudioManager.ADJUST_MUTE, 0); true }.getOrDefault(false)
+    /** call.silence: mute the ringer until the call ends; only while a call is actually ringing. */
+    fun silence() = main.post {
+        if (state != TelephonyManager.CALL_STATE_RINGING || callback == null) return@post
+        if (runCatching { audio.adjustStreamVolume(AudioManager.STREAM_RING, AudioManager.ADJUST_MUTE, 0) }.isSuccess) mutedRing = true
     }
 }

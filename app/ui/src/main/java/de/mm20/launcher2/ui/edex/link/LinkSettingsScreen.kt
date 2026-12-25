@@ -60,8 +60,10 @@ private sealed interface Step {
     data class Special(val feature: LinkFeature, val access: SpecialAccess) : Step
 }
 
-private fun nextStep(context: Context, feature: LinkFeature): Step? {
-    LinkPermissions.missingPermissions(context, feature).takeIf { it.isNotEmpty() }?.let { return Step.Runtime(feature, it) }
+/** [withOptional]: when the feature is turned on, its optional permissions are asked once along with the rest. */
+private fun nextStep(context: Context, feature: LinkFeature, withOptional: Boolean = false): Step? {
+    val optional = if (withOptional) LinkPermissions.missingOptional(context, feature) else emptyList()
+    (LinkPermissions.missingPermissions(context, feature) + optional).takeIf { it.isNotEmpty() }?.let { return Step.Runtime(feature, it) }
     LinkPermissions.missingSpecial(context, feature).firstOrNull()?.let { return Step.Special(feature, it) }
     return null
 }
@@ -341,7 +343,7 @@ fun LinkSettingsScreen() {
                         value = on,
                         onValueChanged = { v ->
                             settings.setEnabled(f, v)
-                            if (v) step = nextStep(context, f)
+                            if (v) step = nextStep(context, f, withOptional = true)
                         },
                     )
                     if (on && !ready) Preference(title = "Grant for ${f.title}", onClick = { step = nextStep(context, f) })

@@ -51,6 +51,9 @@ class NotifMirror(private val context: Context, private val session: LinkSession
         if (n.flags and Notification.FLAG_GROUP_SUMMARY != 0) return false
         if (n.category == Notification.CATEGORY_SERVICE || n.category == Notification.CATEGORY_TRANSPORT) return false
         if (n.flags and Notification.FLAG_FOREGROUND_SERVICE != 0) return false
+        // Private by the app's or the user's choice: secret notifications and the work profile stay on the phone.
+        if (n.visibility == Notification.VISIBILITY_SECRET) return false
+        if (sbn.user != android.os.Process.myUserHandle()) return false
         return true
     }
 
@@ -86,9 +89,11 @@ class NotifMirror(private val context: Context, private val session: LinkSession
         session.send("notif.removed", buildJsonObject { put("key", JsonPrimitive(sbn.key)) })
     }
 
-    /** notif.action / notif.dismiss from the laptop. */
+    /** notif.action / notif.dismiss from the laptop: only while mirroring is on, and only for keys we mirrored. */
     fun handle(t: String, b: JsonObject) {
+        if (!enabled()) return
         val key = b["key"]?.jsonPrimitive?.content ?: return
+        if (!sent.containsKey(key)) return
         when (t) {
             "notif.dismiss" -> runCatching { NotificationHooks.service?.cancelNotification(key) }
             "notif.action" -> {
