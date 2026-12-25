@@ -10,6 +10,31 @@ export const UserGuideSidebar: DefaultTheme.SidebarItem[] = [
     link: '/docs/user-guide/faq',
   },
   {
+    text: 'eDEX features',
+    items: [
+      {
+        text: 'eDEX Link',
+        link: '/docs/user-guide/edex/link',
+      },
+      {
+        text: 'Aetheris',
+        link: '/docs/user-guide/edex/aetheris',
+      },
+      {
+        text: 'Updates',
+        link: '/docs/user-guide/edex/updates',
+      },
+      {
+        text: 'Looks and backgrounds',
+        link: '/docs/user-guide/edex/looks',
+      },
+      {
+        text: 'eDEX troubleshooting',
+        link: '/docs/user-guide/edex/troubleshooting',
+      },
+    ],
+  },
+  {
     text: 'Concepts',
     items: [
       {
