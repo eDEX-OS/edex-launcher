@@ -22,7 +22,8 @@ with TLS 1.3 and keys pinned when you pair. If the two can't reach each other di
 stream passes through a relay at link-relay.aricummings.com that can't read it and stores none of it. To
 connect the pair, the relay keeps a registration (a random pair ID and the two devices' public-key
 fingerprints) until you unpair, and sees connection details such as IP addresses, timing and data volume.
-It keeps no record of what passes through.
+It keeps no record of what passes through; the web server in front of it keeps standard access logs
+(IP address and time) for up to five weeks.
 Unpairing or switching a feature off stops it.
 
 Uninstalling the app deletes all its data. Questions: contact@aricummings.com, or open an issue at
