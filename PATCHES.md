@@ -23,7 +23,7 @@ All new code lives in `edex/*` modules. Every touched upstream file is listed he
 | `settings.gradle.kts`, `app/ui/build.gradle.kts` | include/depend on `:edex:aetheris` | M4 Aetheris module |
 | `app/ui/src/main/AndroidManifest.xml` | `AetherisActivity` (chat action + `aetheris://pair` link) | M4 pairing + chat |
 | `app/ui/.../settings/integrations/IntegrationsSettingsScreen.kt` | Aetheris entry (1 line) | M4 |
-| `app/ui/.../launcher/SharedLauncherActivity.kt` | `AetherisRuntime.start()` (1 line) | M4 channel/notifications while the launcher lives |
+| `app/ui/.../launcher/SharedLauncherActivity.kt` | `AetherisRuntime.start()`, `LinkService.startIfPaired()`, `autoCheck()` in one `lifecycleScope.launch(Dispatchers.IO)` block (+2 imports) | M4 channel/notifications while the launcher lives; eDEX startup work (KeyStore, SQLite, prefs) off the main thread |
 | `app/app/build.gradle.kts` (M5) | `edex-release` signing from env, `play` flavour, versionCode scheme | Play closed test (new: `app/app/src/play/AndroidManifest.xml`, `edex/store/*`) |
 | `core/base/.../icons/LauncherIcon.kt` | `LauncherIconRenderSettings.bgOpacity`; background layer drawn at that opacity, monochrome highlights fade with it | Icon background setting (0.1.2) |
 | `app/ui/.../component/ShapedLauncherIcon.kt` | reads `EdexLookSettings.iconBackgroundOpacity`; themed glyphs use the accent colour below 50 % | Icon background setting (0.1.2) |

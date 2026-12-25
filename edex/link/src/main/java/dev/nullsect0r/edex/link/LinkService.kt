@@ -16,10 +16,17 @@ import android.os.IBinder
 import androidx.core.app.NotificationCompat
 import androidx.core.app.ServiceCompat
 import androidx.core.content.ContextCompat
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
-import kotlinx.coroutines.cancel
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.mapLatest
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 class LinkService : Service() {
     override fun onBind(intent: Intent?): IBinder? = null
@@ -36,8 +43,18 @@ class LinkService : Service() {
                 if (Build.VERSION.SDK_INT >= 29) ServiceInfo.FOREGROUND_SERVICE_TYPE_CONNECTED_DEVICE else 0,
             )
             _running.value = true
-            LinkRuntime.start(this)
-            watchState()
+            // The runtime's setup (KeyStore, SQLite, system services) runs off the main thread; the state
+            // watchers need its features, so they start once it's up.
+            scope.launch {
+                try {
+                    withContext(LinkRuntime.lifecycle) { LinkRuntime.start(this@LinkService) }
+                    watchState()
+                } catch (e: Exception) {
+                    android.util.Log.w("EdexLink", "runtime start", e)
+                    _lastError.value = e.message ?: e.javaClass.simpleName
+                    stopSelf()
+                }
+            }
         } catch (e: Exception) {
             // Missing Bluetooth/nearby permission (Android 14+ requires one for connectedDevice) or
             // a background start that isn't allowed: report it to the settings page instead of crashing.
@@ -58,32 +75,35 @@ class LinkService : Service() {
             listOf("Connected · " + label(st.active), LaptopStatus.state.value?.line.orEmpty()).filter { it.isNotEmpty() }.joinToString(" · ")
     }
 
-    /** Keeps the persistent notification in step with the connection state. */
+    /**
+     * Keeps the persistent notification and the widget in step with the connection state and the laptop's
+     * battery (status.laptop). Re-posted only when the text changes, and a "Connecting" that's over within
+     * [CONNECTING_SHOWN_AFTER_MS] isn't shown at all: a failing dial pass flips the state several times, and
+     * each post wakes SystemUI (and a swiped-away notification would pop back).
+     */
+    @OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class)
     private fun watchState() {
         if (watching) return
         watching = true
         scope.launch {
-            LinkRuntime.state.collect { st ->
-                val text = statusText(st)
-                getSystemService(NotificationManager::class.java).notify(NOTIFICATION_ID, notification(this@LinkService, text))
-                runCatching { LinkWidget.refresh(this@LinkService, st) }
-            }
+            combine(LinkRuntime.state, LaptopStatus.state) { st, _ -> st }
+                .mapLatest { st -> if (st is dev.nullsect0r.edex.link.net.LinkState.Connecting) delay(CONNECTING_SHOWN_AFTER_MS); st }
+                .map { st -> statusText(st) to st }
+                .distinctUntilChanged { a, b -> a.first == b.first }
+                .collect { (text, st) ->
+                    getSystemService(NotificationManager::class.java).notify(NOTIFICATION_ID, notification(this@LinkService, text))
+                    withContext(Dispatchers.IO) { runCatching { LinkWidget.refresh(this@LinkService, st) } }
+                }
         }
         scope.launch {
-            LinkRuntime.features?.find?.laptopRinging?.collect { runCatching { LinkWidget.refresh(this@LinkService) } }
-        }
-        scope.launch {
-            // status.laptop: the laptop's battery in the notification and the widget.
-            LaptopStatus.state.collect {
-                getSystemService(NotificationManager::class.java).notify(NOTIFICATION_ID, notification(this@LinkService, statusText(LinkRuntime.state.value)))
-                runCatching { LinkWidget.refresh(this@LinkService) }
-            }
+            LinkRuntime.features?.find?.laptopRinging?.collect { withContext(Dispatchers.IO) { runCatching { LinkWidget.refresh(this@LinkService) } } }
         }
     }
 
     override fun onDestroy() {
         scope.cancel()
-        LinkRuntime.stop()
+        // Off the main thread, after a start that may still be running; it also resets the widget to offline.
+        LinkRuntime.stopAsync()
         _running.value = false
         super.onDestroy()
     }
@@ -97,6 +117,7 @@ class LinkService : Service() {
         }
 
         private const val CHANNEL = "edex_link"
+        private const val CONNECTING_SHOWN_AFTER_MS = 2_000L
         private const val NOTIFICATION_ID = 4782
         const val ACTION_STOP = "dev.nullsect0r.edex.link.STOP"
         private const val SETTINGS = "de.mm20.launcher2.ui.settings.SettingsActivity"

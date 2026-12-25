@@ -32,15 +32,29 @@ class NotifMirror(private val context: Context, private val session: LinkSession
     private val icons = ConcurrentHashMap<String, String>()
     private val sent = ConcurrentHashMap<String, Int>() // key → hash of the last sent content (skip no-op updates)
 
-    fun start() {
-        NotificationHooks.listener = this
-        if (enabled()) NotificationHooks.active().forEach { onPosted(it) }
+    private val names = ConcurrentHashMap<String, String>()
+
+    /**
+     * The listener calls in on the main thread, and a post costs a package-manager call, the first one per app
+     * an icon render + PNG encode, and JSON: all of it runs here, in order, off the launcher's UI thread.
+     */
+    private val worker = java.util.concurrent.Executors.newSingleThreadExecutor { Thread(it, "edex-link-notif").apply { isDaemon = true } }
+    private fun bg(block: () -> Unit) {
+        runCatching { worker.execute { runCatching(block).onFailure { android.util.Log.w("EdexLink", "notif mirror", it) } } }
     }
 
-    fun stop() { if (NotificationHooks.listener === this) NotificationHooks.listener = null }
+    fun start() {
+        NotificationHooks.listener = this
+        bg { if (enabled()) NotificationHooks.active().forEach { post(it) } }
+    }
+
+    fun stop() {
+        if (NotificationHooks.listener === this) NotificationHooks.listener = null
+        worker.shutdown()
+    }
 
     /** After a session reset: send the current set again. */
-    fun resync() { sent.clear(); if (enabled()) NotificationHooks.active().forEach { onPosted(it) } }
+    fun resync() = bg { sent.clear(); if (enabled()) NotificationHooks.active().forEach { post(it) } }
 
     private fun mirrored(sbn: StatusBarNotification): Boolean {
         val n = sbn.notification
@@ -57,7 +71,11 @@ class NotifMirror(private val context: Context, private val session: LinkSession
         return true
     }
 
-    override fun onPosted(sbn: StatusBarNotification) {
+    override fun onPosted(sbn: StatusBarNotification) = bg { post(sbn) }
+
+    override fun onRemoved(sbn: StatusBarNotification) = bg { removed(sbn) }
+
+    private fun post(sbn: StatusBarNotification) {
         if (!enabled() || !mirrored(sbn) || !session.peerSupports("notif")) return
         val n = sbn.notification
         val extras = n.extras
@@ -83,7 +101,7 @@ class NotifMirror(private val context: Context, private val session: LinkSession
         })
     }
 
-    override fun onRemoved(sbn: StatusBarNotification) {
+    private fun removed(sbn: StatusBarNotification) {
         actions.remove(sbn.key)
         if (sent.remove(sbn.key) == null || !enabled()) return
         session.send("notif.removed", buildJsonObject { put("key", JsonPrimitive(sbn.key)) })
@@ -109,9 +127,9 @@ class NotifMirror(private val context: Context, private val session: LinkSession
         }
     }
 
-    private fun appName(pkg: String): String = runCatching {
+    private fun appName(pkg: String): String = names[pkg] ?: runCatching {
         context.packageManager.getApplicationLabel(context.packageManager.getApplicationInfo(pkg, 0)).toString()
-    }.getOrDefault(pkg)
+    }.getOrNull()?.also { names[pkg] = it } ?: pkg
 
     /** App icon as a base64 PNG, at most 64×64 (cached per package). */
     private fun icon(pkg: String): String? = icons[pkg] ?: runCatching {

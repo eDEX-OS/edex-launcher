@@ -13,8 +13,14 @@ import dev.nullsect0r.edex.link.net.BlePresence
 class LinkBootReceiver : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent) {
         if (intent.action != Intent.ACTION_BOOT_COMPLETED && intent.action != Intent.ACTION_MY_PACKAGE_REPLACED) return
-        if (!LinkRuntime.paired(context)) return
-        runCatching { BlePresence.start(context) }
-        LinkService.startIfPaired(context)
+        // Opening the store (SQLite, and the KeyStore check of a restored pairing) stays off the main thread.
+        val pending = goAsync()
+        Thread({
+            try {
+                if (!LinkRuntime.paired(context)) return@Thread
+                runCatching { BlePresence.start(context) }
+                LinkService.startIfPaired(context)
+            } finally { pending.finish() }
+        }, "edex-link-boot").start()
     }
 }
