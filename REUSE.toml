@@ -40,6 +40,7 @@ path = [
     "app/ui/src/main/res/values/edex_strings.xml",
     "app/ui/src/main/res/values/edex_styles.xml",
     "core/base/src/main/res/raw/license_agpl_3.txt",
+    "core/base/src/main/res/values/edex_licenses.xml",
     "core/base/src/main/res/drawable/ic_edex_foreground.xml",
     "data/notifications/src/main/java/de/mm20/launcher2/notifications/NotificationHooks.kt",
     "data/search-actions/src/main/java/de/mm20/launcher2/searchactions/EdexSearchActionHooks.kt",
