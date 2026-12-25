@@ -21,22 +21,40 @@ interface AetherisCredentials {
 
 /** The launcher's own Aetheris device pairing (separate from the Aetheris app). Token encrypted at rest. */
 class AetherisStore private constructor(context: Context) : AetherisCredentials {
-    private val prefs: SharedPreferences = try {
-        EncryptedSharedPreferences.create(
-            context, "edex_aetheris",
-            MasterKey.Builder(context).setKeyScheme(MasterKey.KeyScheme.AES256_GCM).build(),
-            EncryptedSharedPreferences.PrefKeyEncryptionScheme.AES256_SIV,
-            EncryptedSharedPreferences.PrefValueEncryptionScheme.AES256_GCM,
-        )
+    private val prefs: SharedPreferences = open(context)
+
+    private fun encrypted(context: Context) = EncryptedSharedPreferences.create(
+        context, "edex_aetheris",
+        MasterKey.Builder(context).setKeyScheme(MasterKey.KeyScheme.AES256_GCM).build(),
+        EncryptedSharedPreferences.PrefKeyEncryptionScheme.AES256_SIV,
+        EncryptedSharedPreferences.PrefValueEncryptionScheme.AES256_GCM,
+    )
+
+    /**
+     * The encrypted prefs; if they can't be read (restored from another device, keyset damaged), start over
+     * unpaired; if even that fails (the master key itself is broken), drop the master key and try once more;
+     * and if the KeyStore still refuses, keep the pairing in memory only. This runs in the launcher's process:
+     * it must never throw, or the home screen would crash on every start.
+     */
+    private fun open(context: Context): SharedPreferences = try {
+        encrypted(context)
     } catch (e: Exception) {
-        // Keystore broken (rare, e.g. restored backup): start unpaired rather than crash.
+        android.util.Log.w("EdexAetheris", "encrypted prefs unreadable: starting unpaired", e)
         context.deleteSharedPreferences("edex_aetheris")
-        EncryptedSharedPreferences.create(
-            context, "edex_aetheris",
-            MasterKey.Builder(context).setKeyScheme(MasterKey.KeyScheme.AES256_GCM).build(),
-            EncryptedSharedPreferences.PrefKeyEncryptionScheme.AES256_SIV,
-            EncryptedSharedPreferences.PrefValueEncryptionScheme.AES256_GCM,
-        )
+        try {
+            encrypted(context)
+        } catch (e2: Exception) {
+            runCatching {
+                java.security.KeyStore.getInstance("AndroidKeyStore").apply { load(null) }.deleteEntry(MasterKey.DEFAULT_MASTER_KEY_ALIAS)
+            }
+            context.deleteSharedPreferences("edex_aetheris")
+            try {
+                encrypted(context)
+            } catch (e3: Exception) {
+                android.util.Log.e("EdexAetheris", "KeyStore unusable: Aetheris pairing kept in memory only", e3)
+                MemoryPrefs()
+            }
+        }
     }
 
     private val _paired = MutableStateFlow(token != null && server != null)

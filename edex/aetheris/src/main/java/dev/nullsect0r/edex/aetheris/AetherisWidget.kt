@@ -10,6 +10,7 @@ import android.widget.RemoteViews
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withTimeout
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.doubleOrNull
 import kotlinx.serialization.json.jsonObject
@@ -25,6 +26,8 @@ class AetherisWidget : AppWidgetProvider() {
     }
 
     companion object {
+        private const val FETCH_TIMEOUT_MS = 8_000L
+
         suspend fun refreshAll(context: Context) {
             val manager = AppWidgetManager.getInstance(context)
             val ids = manager.getAppWidgetIds(ComponentName(context, AetherisWidget::class.java))
@@ -33,7 +36,8 @@ class AetherisWidget : AppWidgetProvider() {
             val (title, line, color) = if (!store.paired.value) {
                 Triple("AETHERIS", "Not paired. Tap to set up", 0xFFE3E8E6.toInt())
             } else try {
-                summary(AetherisClient.get(store).threads().map { it.jsonObject }, store.instanceName)
+                // Bounded: onUpdate runs under goAsync(), and past ~10 s the system calls it an ANR of the launcher.
+                withTimeout(FETCH_TIMEOUT_MS) { summary(AetherisClient.get(store).threads().map { it.jsonObject }, store.instanceName) }
             } catch (e: Exception) {
                 Triple(store.instanceName.uppercase(), "Offline", 0xFF9AA4A0.toInt())
             }
