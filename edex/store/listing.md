@@ -42,6 +42,13 @@ AETHERIS (OPTIONAL)
 If you run Aetheris, pair the launcher with it to ask from the search bar, chat on your home screen
 and see your agents' status in a widget. Nothing is sent anywhere unless you pair.
 
+EDEX LINK (OPTIONAL)
+Pair the launcher with your computer running eDEX and they work as one: your phone's notifications on
+the desktop with replies and dismiss, call alerts, the clipboard both ways, files shared in either
+direction, find your phone from the desktop (or ring the desktop from the phone), media controls and
+a home screen widget. It connects by itself over your Wi-Fi, Bluetooth, Tailscale or an encrypted
+relay, always end-to-end encrypted, and only sends what you switch on. Nothing is sent unless you pair.
+
 OPEN SOURCE
 eDEX Launcher is free software (AGPL-3.0-or-later), based on Kvaesitso by MM20 (GPL-3.0-or-later).
 Source code: https://github.com/eDEX-OS/edex-launcher
