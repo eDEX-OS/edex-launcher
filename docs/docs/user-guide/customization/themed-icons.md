@@ -19,8 +19,7 @@ older Android versions.
 
 ## Themable icon packs
 
-Some icon packs, notably [Lawnicons](https://github.com/LawnchairLauncher/lawnicons), have support
-for themed icons. This is indicated by a <span class="material-symbols-rounded">palette</span> icon
+Some icon packs have support for themed icons. This is indicated by a <span class="material-symbols-rounded">palette</span> icon
 in the icon pack selection dialog.
 
 > [!NOTE]

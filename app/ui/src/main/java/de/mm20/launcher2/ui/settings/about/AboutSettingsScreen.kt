@@ -36,6 +36,30 @@ fun AboutSettingsScreen() {
     val context = LocalContext.current
     PreferenceScreen(title = stringResource(R.string.preference_screen_about)) {
         item { de.mm20.launcher2.ui.edex.update.EdexUpdatePreferences() } // eDEX (GitHub build only)
+        item { // eDEX: source link (AGPL-3.0 §13) and upstream credit
+            PreferenceCategory(title = stringResource(R.string.edex_about_category)) {
+                Preference(
+                    icon = R.drawable.github,
+                    title = stringResource(R.string.edex_about_source),
+                    summary = stringResource(R.string.edex_about_source_summary),
+                    onClick = {
+                        context.startActivity(Intent(Intent.ACTION_VIEW).apply {
+                            data = "https://github.com/eDEX-OS/edex-launcher".toUri()
+                        })
+                    }
+                )
+                Preference(
+                    icon = R.drawable.info_24px,
+                    title = stringResource(R.string.edex_about_based_on),
+                    summary = stringResource(R.string.edex_about_based_on_summary),
+                    onClick = {
+                        context.startActivity(Intent(Intent.ACTION_VIEW).apply {
+                            data = "https://github.com/MM2-0/Kvaesitso".toUri()
+                        })
+                    }
+                )
+            }
+        }
         item {
             PreferenceCategory {
                 var appVersion by remember { mutableStateOf<String?>(null) }
@@ -73,7 +97,7 @@ fun AboutSettingsScreen() {
                 Preference(
                     icon = R.drawable.info_24px,
                     title = stringResource(id = R.string.preference_about_license),
-                    summary = stringResource(id = R.string.preference_about_license_summary),
+                    summary = stringResource(id = R.string.edex_about_license_summary), // eDEX
                     onClick = {
                         backStack.add(LicenseRoute())
                     }
@@ -81,10 +105,10 @@ fun AboutSettingsScreen() {
             }
         }
         item {
-            PreferenceCategory(title = stringResource(id = R.string.preference_category_donate)) {
+            PreferenceCategory(title = stringResource(id = R.string.edex_about_upstream_donate)) { // eDEX: relabelled as upstream
                 Preference(
                     icon = R.drawable.favorite_24px,
-                    title = "GitHub Sponsors",
+                    title = stringResource(R.string.edex_about_upstream_sponsors),
                     summary = "github.com/sponsors/MM2-0",
                     onClick = {
 
@@ -96,10 +120,10 @@ fun AboutSettingsScreen() {
             }
         }
         item {
-            PreferenceCategory(title = stringResource(id = R.string.preference_category_links)) {
+            PreferenceCategory(title = stringResource(id = R.string.edex_about_upstream_links)) { // eDEX: relabelled as upstream
                 Preference(
                     icon = R.drawable.github,
-                    title = "GitHub",
+                    title = stringResource(R.string.edex_about_upstream_github),
                     summary = "github.com/MM2-0/Kvaesitso",
                     onClick = {
                         context.startActivity(Intent(Intent.ACTION_VIEW).apply {
@@ -109,7 +133,7 @@ fun AboutSettingsScreen() {
                 )
                 Preference(
                     icon = R.drawable.telegram,
-                    title = stringResource(id = R.string.preference_about_telegram),
+                    title = stringResource(R.string.edex_about_upstream_telegram),
                     summary = "t.me/Kvaesitso",
                     onClick = {
                         context.startActivity(Intent(Intent.ACTION_VIEW).apply {
@@ -119,7 +143,7 @@ fun AboutSettingsScreen() {
                 )
                 Preference(
                     icon = R.drawable.fdroid,
-                    title = stringResource(id = R.string.preference_about_fdroid),
+                    title = stringResource(R.string.edex_about_upstream_fdroid),
                     summary = "fdroid.mm20.de",
                     onClick = {
                         context.startActivity(Intent(Intent.ACTION_VIEW).apply {

@@ -38,4 +38,16 @@
     <string name="edex_look_undo_summary">Bring back your previous appearance</string>
     <string name="edex_status_widget">Aetheris status widget</string>
     <string name="edex_status_widget_summary">A small card between the clock and the dock with active agents and weekly Claude usage. Shows while the launcher is paired with Aetheris; tap it to open Aetheris.</string>
+    <string name="edex_about_license_summary">Licensed under the GNU Affero General Public License 3.0 or later</string>
+    <string name="edex_about_category">eDEX Launcher</string>
+    <string name="edex_about_source">Source code</string>
+    <string name="edex_about_source_summary">github.com/eDEX-OS/edex-launcher (AGPL-3.0-or-later)</string>
+    <string name="edex_about_based_on">Based on Kvaesitso by MM20</string>
+    <string name="edex_about_based_on_summary">github.com/MM2-0/Kvaesitso (GPL-3.0-or-later)</string>
+    <string name="edex_about_upstream_donate">Support Kvaesitso (upstream)</string>
+    <string name="edex_about_upstream_links">Kvaesitso (upstream) links</string>
+    <string name="edex_about_upstream_sponsors">Kvaesitso (upstream) GitHub Sponsors</string>
+    <string name="edex_about_upstream_github">Kvaesitso (upstream) on GitHub</string>
+    <string name="edex_about_upstream_telegram">Kvaesitso (upstream) Telegram group</string>
+    <string name="edex_about_upstream_fdroid">Kvaesitso (upstream) F-Droid repository</string>
 </resources>

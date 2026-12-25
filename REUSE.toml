@@ -1,16 +1,66 @@
 version = 1
 SPDX-PackageName = "eDEX Launcher"
 
-# Default: upstream Kvaesitso code
+# Default: upstream Kvaesitso code. "closest": a file's own SPDX header wins; whatever it lacks comes from here.
 [[annotations]]
 path = "**"
-precedence = "aggregate"
+precedence = "closest"
 SPDX-FileCopyrightText = "2021-2026 MM20 and Kvaesitso contributors"
 SPDX-License-Identifier = "GPL-3.0-or-later"
 
+# Upstream plugin SDK modules (Apache-2.0, see their LICENSE.txt)
+[[annotations]]
+path = ["plugins/sdk/**", "core/shared/**"]
+precedence = "closest"
+SPDX-FileCopyrightText = "2021-2026 MM20 and Kvaesitso contributors"
+SPDX-License-Identifier = "Apache-2.0"
+
+# Bundled Material Color Utilities (Apache-2.0, see src/main/java/LICENSE)
+[[annotations]]
+path = "libs/material-color-utilities/**"
+precedence = "closest"
+SPDX-FileCopyrightText = "Google LLC"
+SPDX-License-Identifier = "Apache-2.0"
+
+# Bundled fork of AndroidAddressFormatter (MIT, see LICENSE)
+[[annotations]]
+path = "libs/address-formatter/**"
+precedence = "closest"
+SPDX-FileCopyrightText = ["2022 woheller69", "2021-2026 MM20 and Kvaesitso contributors"]
+SPDX-License-Identifier = "MIT"
+
 # eDEX additions
 [[annotations]]
-path = ["edex/**", "**/edex/**", "app/ui/src/main/res/values/edex_strings.xml", "scripts/gen_edex_palettes.py", "scripts/edex-*.sh", "docs/RELEASING.md", "PATCHES.md", "NOTICE.md", ".github/workflows/edex-*.yml"]
+path = [
+    "edex/**",
+    "**/edex/**",
+    "app/app/src/default/**",
+    "app/app/src/play/**",
+    "app/ui/src/debug/AndroidManifest.xml",
+    "app/ui/src/main/res/values/edex_strings.xml",
+    "app/ui/src/main/res/values/edex_styles.xml",
+    "core/base/src/main/res/raw/license_agpl_3.txt",
+    "core/base/src/main/res/values/edex_licenses.xml",
+    "core/base/src/main/res/drawable/ic_edex_foreground.xml",
+    "data/notifications/src/main/java/de/mm20/launcher2/notifications/NotificationHooks.kt",
+    "data/search-actions/src/main/java/de/mm20/launcher2/searchactions/EdexSearchActionHooks.kt",
+    "data/themes/src/main/java/de/mm20/launcher2/themes/colors/EdexColors.kt",
+    "data/themes/src/main/java/de/mm20/launcher2/themes/colors/EdexPalettes.kt",
+    "scripts/gen_edex_palettes.py",
+    "scripts/edex-*.sh",
+    "docs/RELEASING.md",
+    "PATCHES.md",
+    "NOTICE.md",
+    "REUSE.toml",
+    ".github/workflows/edex-*.yml",
+]
 precedence = "override"
 SPDX-FileCopyrightText = "2026 Ari Cummings"
 SPDX-License-Identifier = "AGPL-3.0-or-later"
+
+# IBM Plex Sans / Mono, unmodified static TTFs from IBM's releases
+[[annotations]]
+path = "app/ui/src/main/res/font/edex_plex_*.ttf"
+precedence = "override"
+SPDX-FileCopyrightText = "2017 IBM Corp."
+SPDX-License-Identifier = "OFL-1.1"

@@ -24,7 +24,7 @@ class LinkSettings private constructor(context: Context) {
     }
 
     /** Transports the user switched off under Advanced (all are on by default; there are no "on" toggles). */
-    enum class Transport(val label: String) { Lan("Local Wi-Fi"), Bluetooth("Bluetooth"), WifiDirect("Wi-Fi Direct / hotspot"), Tailnet("Tailscale"), Relay("Relay") }
+    enum class Transport(val label: String) { Lan("Wi-Fi"), Bluetooth("Bluetooth"), WifiDirect("Wi-Fi Direct / hotspot"), Tailnet("Tailscale"), Relay("Relay") }
 
     private val _disabled = MutableStateFlow(
         (prefs.getStringSet("disabled_transports", emptySet()) ?: emptySet())

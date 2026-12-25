@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 // Pairing (PROTOCOL §7): connect over the first link that works (LAN, tailnet, then the relay rendezvous),
 // pin the laptop's fingerprint from the QR code, send pair.request, show the SAS and wait for the laptop.
+// The pairing is only saved once the user has also confirmed on the phone (the laptop named in a QR code
+// could be anyone's, and it is the one confirming on its side).
 package dev.nullsect0r.edex.link.net
 
 import android.content.Context
@@ -9,8 +11,19 @@ import dev.nullsect0r.edex.link.proto.Crypto
 import dev.nullsect0r.edex.link.proto.Envelope
 import dev.nullsect0r.edex.link.proto.Frame
 import dev.nullsect0r.edex.link.proto.PairUri
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Deferred
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.awaitCancellation
+import kotlinx.coroutines.job
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
+import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.jsonPrimitive
@@ -19,27 +32,47 @@ import java.io.IOException
 class PairingException(message: String) : Exception(message)
 
 private fun Throwable.isPinMismatch() = generateSequence(this) { it.cause }.any { it is PinMismatchException }
-private const val PIN_MSG = "That laptop's key doesn't match the QR code. Make sure you scanned the code on your own laptop."
+private const val PIN_MSG = "This code doesn't match the laptop that answered. Scan the code shown on your own laptop."
+private const val RETRY_MSG = "Pairing didn't work. Show a new code on the laptop and try again."
 
 object LinkPairing {
-    /** Returns the laptop's name on success. [onConnected] gets the link type and the 6-digit SAS to show. */
-    suspend fun pair(context: Context, uri: PairUri, onConnected: (link: String, sas: String) -> Unit): String = withContext(Dispatchers.IO) {
+    /**
+     * Returns the laptop's name on success. [onConnected] gets the link type and the 6-digit SAS to show;
+     * nothing is saved until [phoneConfirmed] completes (the user checked the number on the phone too).
+     * Cancelling the calling coroutine closes the connection; if the laptop had already accepted, it is
+     * told to forget this phone.
+     */
+    suspend fun pair(
+        context: Context,
+        uri: PairUri,
+        phoneConfirmed: Deferred<Unit>,
+        onConnected: (link: String, sas: String) -> Unit,
+    ): String = withContext(Dispatchers.IO) {
+        val job = currentCoroutineContext().job
         val identity = DeviceIdentity.get(context)
         val tls = LinkTls(identity, uri.fp)
         val isTailnet = { h: String -> val l = h.lowercase(); l.endsWith(".ts.net") || l.startsWith("fd7a:115c:a1e0:") || Regex("""^100\.(6[4-9]|[7-9]\d|1[01]\d|12[0-7])\.""").containsMatchIn(l) }
         var conn: LinkConnection? = null
         var lastError: Exception? = null
         for (h in uri.hosts.sortedBy { if (isTailnet(it)) 1 else 0 }) {
+            job.ensureActive()
             conn = try { TcpDialer.dial(tls, if (isTailnet(h)) "tailnet" else "lan", h, uri.port, 3000) }
             catch (e: Exception) { if (e.isPinMismatch()) throw PairingException(PIN_MSG); lastError = e; null }
             if (conn != null) break
         }
+        job.ensureActive()
         if (conn == null) {
             // §7.1: without `r` in the code, the fixed relay.
             conn = try { RelayDialer(identity).rendezvous(uri.relay ?: dev.nullsect0r.edex.link.proto.Link.RELAY_URL, tls, uri.code, waitS = 30) }
             catch (e: Exception) { if (e.isPinMismatch()) throw PairingException(PIN_MSG); lastError = e; null }
         }
-        val c = conn ?: throw PairingException("Couldn't reach the laptop (${lastError?.message ?: "no address"}).")
+        if (lastError != null) android.util.Log.i("EdexLink", "pairing: dial failed", lastError)
+        val c = conn ?: throw PairingException("Couldn't reach the laptop. Make sure eDEX is open on it and both are online, then scan a new code.")
+        if (!job.isActive) { c.close(); job.ensureActive() }
+        // A blocking read doesn't notice cancellation: closing the socket ends it. Once the laptop has
+        // accepted we're suspended instead, and the socket stays open for pair.revoke below.
+        val accepted = java.util.concurrent.atomic.AtomicBoolean(false)
+        val closeOnCancel = launch { try { awaitCancellation() } finally { if (!accepted.get()) c.close() } }
         try {
             val version = runCatching { context.packageManager.getPackageInfo(context.packageName, 0).versionName }.getOrNull()
             c.send(Envelope("pair.request", b = buildJsonObject {
@@ -58,10 +91,14 @@ object LinkPairing {
                     throw PairingException(when (b["error"]?.jsonPrimitive?.content) {
                         "code" -> "The pairing code was wrong or expired. Show a new code on the laptop."
                         "rejected" -> "Pairing was declined on the laptop."
-                        else -> "Pairing failed."
+                        else -> RETRY_MSG
                     })
                 }
-                val session = b["session"]?.jsonPrimitive?.content ?: throw PairingException("Pairing failed (no session).")
+                val session = b["session"]?.jsonPrimitive?.content ?: throw PairingException(RETRY_MSG)
+                // The laptop accepted; save nothing until the user has confirmed on the phone as well.
+                accepted.set(true)
+                withTimeoutOrNull((deadline - System.currentTimeMillis()).coerceAtLeast(1)) { phoneConfirmed.await() }
+                    ?: throw PairingException("The laptop didn't confirm in time. Show a new code on the laptop and try again.")
                 LinkStore.get(context).savePairing(
                     Peer(
                         fp = uri.fp,
@@ -78,10 +115,19 @@ object LinkPairing {
                 )
                 return@withContext b["name"]?.jsonPrimitive?.content ?: uri.name
             }
-            throw PairingException("The laptop didn't confirm in time.")
+            throw PairingException("The laptop didn't confirm in time. Show a new code on the laptop and try again.")
         } catch (e: IOException) {
-            throw PairingException("The connection dropped during pairing.")
+            job.ensureActive()
+            throw PairingException("The connection dropped. Try pairing again.")
+        } catch (e: Throwable) {
+            // Cancelled (or failed) after the laptop accepted: the pairing stream is now its session link,
+            // so pair.revoke (seq 1 of the fresh session) makes it forget this phone again.
+            if (accepted.get()) withContext(NonCancellable) {
+                runCatching { c.send(Envelope("pair.revoke", 1, 0, JsonObject(emptyMap()))); delay(500) }
+            }
+            throw e
         } finally {
+            closeOnCancel.cancel()
             c.close()
         }
     }

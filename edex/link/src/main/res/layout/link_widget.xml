@@ -9,45 +9,66 @@
     android:orientation="horizontal"
     android:paddingHorizontal="12dp"
     android:paddingVertical="4dp">
+    <!-- Fixed height + autosize: large font sizes shrink to fit instead of clipping. -->
     <LinearLayout
         android:layout_width="0dp"
-        android:layout_height="wrap_content"
+        android:layout_height="match_parent"
         android:layout_weight="1"
+        android:gravity="center_vertical"
         android:orientation="vertical">
         <TextView
             android:id="@+id/link_widget_title"
-            android:layout_width="wrap_content"
-            android:layout_height="wrap_content"
+            android:layout_width="match_parent"
+            android:layout_height="0dp"
+            android:layout_weight="2"
+            android:autoSizeMaxTextSize="10sp"
+            android:autoSizeMinTextSize="6sp"
+            android:autoSizeTextType="uniform"
             android:fontFamily="monospace"
+            android:gravity="bottom"
+            android:maxLines="1"
             android:text="EDEX LINK"
-            android:textColor="#00D4FF"
-            android:textSize="10sp" />
+            android:textColor="#00D4FF" />
         <TextView
             android:id="@+id/link_widget_state"
-            android:layout_width="wrap_content"
-            android:layout_height="wrap_content"
-            android:fontFamily="monospace"
-            android:text="…"
-            android:maxLines="1"
+            android:layout_width="match_parent"
+            android:layout_height="0dp"
+            android:layout_weight="3"
+            android:autoSizeMaxTextSize="12sp"
+            android:autoSizeMinTextSize="7sp"
+            android:autoSizeTextType="uniform"
             android:ellipsize="end"
-            android:textColor="#E3E8E6"
-            android:textSize="12sp" />
+            android:fontFamily="monospace"
+            android:gravity="top"
+            android:maxLines="2"
+            android:text="…"
+            android:textColor="#E3E8E6" />
     </LinearLayout>
     <TextView
         android:id="@+id/link_widget_clip"
         android:layout_width="wrap_content"
         android:layout_height="wrap_content"
-        android:padding="8dp"
+        android:minWidth="48dp"
+        android:minHeight="48dp"
+        android:gravity="center"
+        android:paddingHorizontal="8dp"
+        android:contentDescription="Send clipboard to the laptop"
         android:fontFamily="monospace"
-        android:text="CLIP"
+        android:maxLines="1"
+        android:text="SEND CLIP"
         android:textColor="#00D4FF"
         android:textSize="12sp" />
     <TextView
         android:id="@+id/link_widget_ring"
         android:layout_width="wrap_content"
         android:layout_height="wrap_content"
-        android:padding="8dp"
+        android:minWidth="48dp"
+        android:minHeight="48dp"
+        android:gravity="center"
+        android:paddingHorizontal="8dp"
+        android:contentDescription="Ring the laptop"
         android:fontFamily="monospace"
+        android:maxLines="1"
         android:text="RING"
         android:textColor="#00D4FF"
         android:textSize="12sp" />

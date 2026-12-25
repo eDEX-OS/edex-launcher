@@ -21,7 +21,7 @@ class GrayscaleMapIconPackInstaller(
     database: AppDatabase,
 ) : IconPackInstaller(database) {
     private val SUPPORTED_GRAYSCALE_MAP_PROVIDERS = arrayOf(
-        "app.lawnchair.lawnicons", // Lawnicons
+        "app.lawnchair.lawnicons",
         "de.mm20.launcher2.themedicons",
         "de.kvaesitso.icons",
     )
