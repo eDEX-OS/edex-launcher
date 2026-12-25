@@ -89,7 +89,7 @@ object BulkPlanner {
 /**
  * The relay is the last resort. Its socket is held only while it's useful: the laptop is present on it and
  * nothing better is up, or a big transfer asked for it. Otherwise the phone looks at the relay on unlock,
- * on a network change and every 15 minutes, never with a socket held open in between.
+ * on a network change and from a periodic job ([periodicMinutes]), never with a socket held open in between.
  */
 object RelayPolicy {
     enum class Trigger { Start, Unlock, Network, Periodic, NoLink, Bulk }
@@ -119,7 +119,45 @@ object RelayPolicy {
 
     /** Delay before the [step]th re-check after all links dropped (0-based), or null when done. */
     fun noLinkRetryMs(step: Int): Long? = NO_LINK_RETRY_S.getOrNull(step)?.times(1000)
-    const val PERIODIC_MINUTES = 15L
+    /**
+     * The periodic relay look ([RelayCheckWorker]). 15 minutes (WorkManager's minimum) only while charging; on
+     * battery 30 minutes when no link is up (the look is the only way to find a laptop that is on the relay
+     * alone, and unlock / network changes look sooner); 60 minutes while a link is up, when the job only revives a
+     * service Android stopped and looks at nothing ([shouldCheck] is false with another link or the relay held).
+     */
+    const val PERIODIC_CHARGING_MINUTES = 15L
+    const val PERIODIC_NO_LINK_MINUTES = 30L
+    const val PERIODIC_LINKED_MINUTES = 60L
+
+    fun periodicMinutes(charging: Boolean, anyLinkUp: Boolean): Long = when {
+        charging -> PERIODIC_CHARGING_MINUTES
+        anyLinkUp -> PERIODIC_LINKED_MINUTES
+        else -> PERIODIC_NO_LINK_MINUTES
+    }
+
+    /**
+     * Idle timeout of the reverse proxy in front of the production relay (nginx proxy_read_timeout /
+     * proxy_send_timeout, 90 s): a relay WebSocket with no frame in either direction for this long is cut.
+     * The relay itself has no idle timeout and sends no pings.
+     */
+    const val PROXY_IDLE_S = 90L
+
+    /**
+     * OkHttp WebSocket ping on the phone's relay sockets (was 30 s, ~2,900 radio wakeups a day on LTE while the
+     * relay link is held). 60 s keeps the phone's leg inside [PROXY_IDLE_S] even when the session keepalive is
+     * at its idle 240 s. If the proxy timeout goes to 600 s: 240 s (or switch the ping off, below).
+     */
+    const val WS_PING_S = 60L
+
+    /**
+     * SWITCH: OkHttp WebSocket pings on (true) or off. Planned off once the relay epoch bug is fixed and the
+     * proxy idle timeout is 600 s, so the session keepalive (25 / 240 s) alone keeps the socket alive and the
+     * session's dead-link timer notices a dead one. Not yet: keep true.
+     */
+    const val WS_PING_ENABLED = true
+
+    /** The OkHttp ping interval in seconds (0 = off). */
+    fun wsPingS(): Long = if (WS_PING_ENABLED) WS_PING_S else 0L
 
     /** Unlocks and network changes (Tailscale reconnects count) look at the relay at most this often. */
     const val DEBOUNCE_MS = 3 * 60_000L
@@ -142,6 +180,28 @@ object DialPolicy {
      * local network can't be watched ([watched] false), dial anyway.
      */
     fun dialLan(watched: Boolean, localNetUp: Boolean): Boolean = !watched || localNetUp
+
+    /** Dial loop: wait when already on the best tier (only events matter then). */
+    const val BEST_TIER_WAIT_MS = 300_000L
+    /** Probing for a better link while on a worse one, and the backoff cap with nothing up: screen on / off. */
+    const val PROBE_SCREEN_ON_MS = 60_000L
+    const val PROBE_SCREEN_OFF_MS = 300_000L
+
+    /**
+     * How long the dial loop sleeps before its next pass (network, presence and mDNS events wake it sooner).
+     * With the screen off nobody waits on the link, and each pass with nothing up dials LAN / tailnet / BT
+     * candidates that wake the radio, so the probe interval and the backoff cap stretch to 5 minutes.
+     */
+    fun loopWaitMs(bestTier: Boolean, connected: Boolean, added: Boolean, backoffMs: Long, screenOn: Boolean): Long = when {
+        bestTier -> BEST_TIER_WAIT_MS
+        connected -> if (screenOn) PROBE_SCREEN_ON_MS else PROBE_SCREEN_OFF_MS
+        added -> 5_000L
+        else -> backoffMs.coerceAtMost(if (screenOn) PROBE_SCREEN_ON_MS else PROBE_SCREEN_OFF_MS)
+    }
+
+    /** The next backoff after a pass with nothing up: doubles up to the cap for the screen state. */
+    fun nextBackoffMs(backoffMs: Long, screenOn: Boolean): Long =
+        (backoffMs * 2).coerceAtMost(if (screenOn) PROBE_SCREEN_ON_MS else PROBE_SCREEN_OFF_MS)
 
     /**
      * Bluetooth: when the laptop was seen over BLE / by the companion service recently; when there is no BLE

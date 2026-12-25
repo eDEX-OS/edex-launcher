@@ -55,7 +55,9 @@ class RelayDialer(private val identity: DeviceIdentity) {
     private val http = OkHttpClient.Builder()
         .connectTimeout(10, TimeUnit.SECONDS)
         .readTimeout(0, TimeUnit.SECONDS)
-        .pingInterval(30, TimeUnit.SECONDS)
+        // WebSocket pings at RelayPolicy.WS_PING_S (60 s, under the proxy's 90 s idle cut); RelayPolicy.WS_PING_ENABLED
+        // switches them off later. Only a held relay link lives long enough to ping: register / a look last seconds.
+        .pingInterval(RelayPolicy.wsPingS(), TimeUnit.SECONDS)
         .build()
 
     /**
