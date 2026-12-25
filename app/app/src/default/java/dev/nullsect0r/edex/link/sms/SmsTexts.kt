@@ -4,12 +4,18 @@
 //
 // New messages are found with a ContentObserver on the SMS and MMS providers (the default SMS app writes
 // incoming messages there; the system writes the ones we send), so no RECEIVE_SMS receiver is needed.
+// Messages that arrive while the link is down go out when it comes back; while the feature is off they're
+// skipped, so turning it on later doesn't replay months of texts.
 // text.read: marking a thread read is a provider write, which Android only allows the default SMS app. We
 // try it; for any other app the write is ignored (0 rows) and the phone's own messaging app stays the
 // source of truth for read state.
+// text.send: one recipient per text, no short codes, rate-limited, and each send shows a notification on
+// the phone, so a compromised laptop can't quietly text premium numbers.
 package dev.nullsect0r.edex.link.sms
 
 import android.Manifest
+import android.app.NotificationChannel
+import android.app.NotificationManager
 import android.content.ContentValues
 import android.content.pm.PackageManager
 import android.database.ContentObserver
@@ -22,7 +28,9 @@ import android.provider.ContactsContract
 import android.provider.Telephony
 import android.telephony.SmsManager
 import android.util.Log
+import androidx.core.app.NotificationCompat
 import androidx.core.content.ContextCompat
+import dev.nullsect0r.edex.link.features.SmsGuard
 import dev.nullsect0r.edex.link.features.TextAttachment
 import dev.nullsect0r.edex.link.features.TextRow
 import dev.nullsect0r.edex.link.features.TextsHost
@@ -58,48 +66,87 @@ class SmsTexts(private val host: TextsHost) : TextsSource {
     private class CursorRow(val c: Cursor) : TextRow {
         override fun long(col: String) = c.getColumnIndex(col).let { if (it < 0 || c.isNull(it)) 0L else c.getLong(it) }
         override fun str(col: String): String? = c.getColumnIndex(col).let { if (it < 0 || c.isNull(it)) null else c.getString(it) }
+        /** A copy of the current row (the cursor moves on). */
+        fun snapshot(cols: Array<String>): TextRow = MapRow(cols.associateWith { col -> str(col) })
+    }
+    private class MapRow(val m: Map<String, String?>) : TextRow {
+        override fun long(col: String) = m[col]?.toLongOrNull() ?: 0L
+        override fun str(col: String) = m[col]
     }
 
-    override fun start() {
-        if (!available) return
-        worker.post {
-            if (prefs.getLong("last_id", -1) < 0) prefs.edit().putLong("last_id", maxId(SMS)).apply()
-            if (prefs.getLong("last_mms_id", -1) < 0) prefs.edit().putLong("last_mms_id", maxId(MMS)).apply()
-        }
-        cr.registerContentObserver(SMS, true, observer)
-        cr.registerContentObserver(MMS, true, observer)
+    private var observing = false
+
+    /** The observer needs READ_SMS; it's registered on start, or later once the permission was granted. */
+    @Synchronized private fun observe() {
+        if (observing || !available || !thread.isAlive) return
+        runCatching {
+            cr.registerContentObserver(SMS, true, observer)
+            cr.registerContentObserver(MMS, true, observer)
+            observing = true
+        }.onFailure { Log.w(TAG, "texts observer", it) }
+        worker.post { marker("last_id", SMS); marker("last_mms_id", MMS) }
     }
+
+    override fun start() = observe()
 
     override fun stop() {
         runCatching { cr.unregisterContentObserver(observer) }
         thread.quitSafely()
     }
 
+    override fun onConnected() { observe(); worker.removeCallbacks(push); worker.post(push) }
+
+    /** The newest id in [uri], or -1 when it can't be read (never "0", which would replay the whole history). */
     private fun maxId(uri: Uri): Long = runCatching {
-        cr.query(uri, arrayOf("max(_id)"), null, null, null)?.use { if (it.moveToFirst()) it.getLong(0) else 0L } ?: 0L
-    }.getOrDefault(0L)
+        cr.query(uri, arrayOf("max(_id)"), null, null, null)?.use { if (it.moveToFirst()) it.getLong(0) else -1L } ?: -1L
+    }.getOrDefault(-1L)
+
+    /** The last id already handled for [key]; set to the newest on first use. -1 when not known yet. */
+    private fun marker(key: String, uri: Uri): Long {
+        val v = prefs.getLong(key, -1)
+        if (v >= 0) return v
+        val max = maxId(uri)
+        if (max >= 0) prefs.edit().putLong(key, max).apply()
+        return max
+    }
 
     // ---- new messages ----------------------------------------------------------------------------------
 
     private fun pushNew() {
-        if (!host.enabled() || !available || !session.peerSupports("texts")) return
-        val last = prefs.getLong("last_id", 0)
+        if (!available) return
+        val last = marker("last_id", SMS); val lastMms = marker("last_mms_id", MMS)
+        if (last < 0 || lastMms < 0) return // the provider can't be read right now; retried on the next change
+        if (!host.enabled()) {
+            // Off: skip what arrives, so turning the feature on later doesn't flood the laptop with old texts.
+            maxId(SMS).takeIf { it > last }?.let { prefs.edit().putLong("last_id", it).apply() }
+            maxId(MMS).takeIf { it > lastMms }?.let { prefs.edit().putLong("last_mms_id", it).apply() }
+            return
+        }
+        if (!session.peerSupports("texts")) return // no link: sent from onConnected
+        val now = System.currentTimeMillis()
         var max = last
-        cr.query(SMS, SMS_COLS, "_id > ? AND type IN (1, 2)", arrayOf(last.toString()), "_id ASC")?.use { c ->
+        // Sent, received and failed texts; one still sending (outbox/queued) holds the marker until it settles
+        // (its row changes then), unless it's been stuck for a long time.
+        cr.query(SMS, SMS_COLS, "_id > ? AND type IN (1, 2, 4, 5, 6)", arrayOf(last.toString()), "_id ASC")?.use { c ->
             val r = CursorRow(c)
             while (c.moveToNext()) {
-                max = maxOf(max, r.long("_id"))
-                session.send("text.received", buildJsonObject { put("message", TextsJson.sms(r)) })
+                val type = r.int("type")
+                if ((type == TextsJson.OUTBOX || type == TextsJson.QUEUED) && now - r.long("date") < PENDING_MS) break
+                max = r.long("_id")
+                if (type != TextsJson.OUTBOX && type != TextsJson.QUEUED) session.send("text.received", buildJsonObject { put("message", TextsJson.sms(r)) })
             }
         }
         if (max != last) prefs.edit().putLong("last_id", max).apply()
-        val lastMms = prefs.getLong("last_mms_id", 0)
         var maxMms = lastMms
-        cr.query(MMS, MMS_COLS, "_id > ? AND msg_box IN (1, 2)", arrayOf(lastMms.toString()), "_id ASC")?.use { c ->
+        // Only real messages (send / retrieve); download notifications (m_type 130) are replaced by the
+        // downloaded message and would leave an empty one on the laptop.
+        cr.query(MMS, MMS_COLS, "_id > ? AND msg_box IN (1, 2, 4, 5) AND m_type IN (128, 132)", arrayOf(lastMms.toString()), "_id ASC")?.use { c ->
             val r = CursorRow(c)
             while (c.moveToNext()) {
-                maxMms = maxOf(maxMms, r.long("_id"))
-                session.send("text.received", buildJsonObject { put("message", mms(r)) })
+                val box = r.int("msg_box")
+                if (box == TextsJson.OUTBOX && now - r.long("date") * 1000 < PENDING_MS) break
+                maxMms = r.long("_id")
+                if (box != TextsJson.OUTBOX) session.send("text.received", buildJsonObject { put("message", mms(r)) })
             }
         }
         if (maxMms != lastMms) prefs.edit().putLong("last_mms_id", maxMms).apply()
@@ -109,6 +156,7 @@ class SmsTexts(private val host: TextsHost) : TextsSource {
 
     override fun handle(t: String, b: JsonObject) {
         if (!host.enabled() || !available) return
+        observe()
         worker.post {
             runCatching {
                 when (t) {
@@ -125,6 +173,9 @@ class SmsTexts(private val host: TextsHost) : TextsSource {
         val before = b["before"]?.jsonPrimitive?.longOrNull
         val limit = (b["limit"]?.jsonPrimitive?.intOrNull ?: 30).coerceIn(1, 200)
         val out = mutableListOf<JsonObject>()
+        // A fixed number of provider queries per page: all canonical addresses and all unread rows at once.
+        val canonical = canonicalAddresses()
+        val unread = unreadCounts()
         // The conversations table covers SMS and MMS; recipient ids resolve through canonical addresses.
         cr.query(THREADS, arrayOf("_id", "date", "snippet", "recipient_ids", "message_count"),
             if (before != null) "date < ? AND message_count > 0" else "message_count > 0",
@@ -132,8 +183,8 @@ class SmsTexts(private val host: TextsHost) : TextsSource {
             val r = CursorRow(c)
             while (c.moveToNext() && out.size <= limit) {
                 val id = r.long("_id")
-                val addresses = (r.str("recipient_ids") ?: "").split(' ').mapNotNull { it.toLongOrNull() }.map { canonical(it) }.filter { it.isNotBlank() }
-                out += TextsJson.thread(id, addresses, addresses.map { contactName(it) ?: "" }, r.str("snippet") ?: "", r.long("date"), unread(id))
+                val addresses = (r.str("recipient_ids") ?: "").split(' ').mapNotNull { it.toLongOrNull() }.map { canonical[it] ?: "" }.filter { it.isNotBlank() }
+                out += TextsJson.thread(id, addresses, addresses.map { contactName(it) ?: "" }, r.str("snippet") ?: "", r.long("date"), unread[id] ?: 0)
             }
         }
         session.send("text.threads", buildJsonObject {
@@ -141,10 +192,23 @@ class SmsTexts(private val host: TextsHost) : TextsSource {
         })
     }
 
-    private fun canonical(id: Long): String = runCatching {
-        cr.query(Uri.parse("content://mms-sms/canonical-addresses"), arrayOf("_id", "address"), "_id = ?", arrayOf(id.toString()), null)
-            ?.use { if (it.moveToFirst()) it.getString(1) ?: "" else "" } ?: ""
-    }.getOrDefault("")
+    private fun canonicalAddresses(): Map<Long, String> = runCatching {
+        val m = HashMap<Long, String>()
+        cr.query(Uri.parse("content://mms-sms/canonical-addresses"), arrayOf("_id", "address"), null, null, null)
+            ?.use { c -> while (c.moveToNext()) m[c.getLong(0)] = c.getString(1) ?: "" }
+        m as Map<Long, String>
+    }.getOrDefault(emptyMap())
+
+    /** Unread incoming SMS + MMS per thread id, from one query each. */
+    private fun unreadCounts(): Map<Long, Int> {
+        val m = HashMap<Long, Int>()
+        fun add(uri: Uri, sel: String) = runCatching {
+            cr.query(uri, arrayOf("thread_id"), sel, null, null)?.use { c -> while (c.moveToNext()) c.getLong(0).let { m[it] = (m[it] ?: 0) + 1 } }
+        }
+        add(SMS, "read = 0 AND type = 1")
+        add(MMS, "read = 0 AND msg_box = 1 AND m_type IN (128, 132)")
+        return m
+    }
 
     /** The contact's name for [address], only when READ_CONTACTS is granted; otherwise null. */
     private fun contactName(address: String): String? {
@@ -158,12 +222,6 @@ class SmsTexts(private val host: TextsHost) : TextsSource {
         return n
     }
 
-    private fun count(uri: Uri, sel: String, args: Array<String>) = runCatching {
-        cr.query(uri, arrayOf("count(*)"), sel, args, null)?.use { if (it.moveToFirst()) it.getInt(0) else 0 } ?: 0
-    }.getOrDefault(0)
-
-    private fun unread(tid: Long) = count(SMS, "thread_id = ? AND read = 0 AND type = 1", arrayOf(tid.toString())) +
-        count(MMS, "thread_id = ? AND read = 0 AND msg_box = 1", arrayOf(tid.toString()))
 
     private fun messages(b: JsonObject) {
         val thread = b["thread"]?.jsonPrimitive?.content ?: return
@@ -175,16 +233,24 @@ class SmsTexts(private val host: TextsHost) : TextsSource {
             val r = CursorRow(c)
             while (c.moveToNext() && sms.size <= limit) sms += TextsJson.sms(r)
         }
-        val mms = mutableListOf<JsonObject>()
-        // MMS dates are in seconds.
-        cr.query(MMS, MMS_COLS, "thread_id = ?" + if (before != null) " AND date < ?" else "",
+        val mmsRows = mutableListOf<TextRow>()
+        // MMS dates are in seconds: query up to the same second (`<=`), then cut in milliseconds, so an MMS in
+        // the same second as the page's oldest SMS isn't lost between pages.
+        cr.query(MMS, MMS_COLS, "thread_id = ? AND m_type IN (128, 132)" + if (before != null) " AND date <= ?" else "",
             listOfNotNull(thread, before?.let { (it / 1000).toString() }).toTypedArray(), "date DESC")?.use { c ->
             val r = CursorRow(c)
-            while (c.moveToNext() && mms.size <= limit) mms += mms(r)
+            while (c.moveToNext() && mmsRows.size <= limit) {
+                if (before != null && r.long("date") * 1000 >= before) continue
+                mmsRows += r.snapshot(MMS_COLS)
+            }
         }
-        val (page, more) = TextsJson.page(sms, mms, limit)
+        // Merge first, then read parts and addresses only for the MMS that made the page.
+        val candidates: List<Pair<Long, () -> JsonObject>> =
+            sms.map { m -> (m["time"]?.jsonPrimitive?.longOrNull ?: 0L) to { m } } +
+                mmsRows.map { r -> r.long("date") * 1000 to { mms(r) } }
+        val (picked, more) = TextsJson.pick(candidates, limit) { it.first }
         session.send("text.messages", buildJsonObject {
-            put("thread", JsonPrimitive(thread)); put("messages", JsonArray(page)); put("more", JsonPrimitive(more))
+            put("thread", JsonPrimitive(thread)); put("messages", JsonArray(picked.map { it.second() })); put("more", JsonPrimitive(more))
         })
     }
 
@@ -212,11 +278,10 @@ class SmsTexts(private val host: TextsHost) : TextsSource {
         return TextsJson.mms(r, TextsJson.mmsAddress(fromMe, addrs), body.toString(), attachments)
     }
 
+    /** The part's size from its file descriptor (never by reading it: parts can be videos). 0 when unknown. */
     private fun partSize(partId: Long): Long = runCatching {
-        cr.openInputStream(Uri.parse("content://mms/part/$partId"))?.use { s ->
-            var n = 0L; val buf = ByteArray(64 * 1024)
-            while (true) { val k = s.read(buf); if (k < 0) break; n += k }
-            n
+        cr.openAssetFileDescriptor(Uri.parse("content://mms/part/$partId"), "r")?.use { fd ->
+            fd.length.takeIf { it >= 0 } ?: fd.parcelFileDescriptor.statSize.coerceAtLeast(0)
         } ?: 0L
     }.getOrDefault(0L)
 
@@ -248,8 +313,14 @@ class SmsTexts(private val host: TextsHost) : TextsSource {
             require(can(Manifest.permission.SEND_SMS)) { "SMS permission missing" }
             require(attachments == 0) { "Sending MMS attachments isn't supported by the SMS fallback" }
             require(to.isNotEmpty() && body.isNotEmpty()) { "empty" }
+            // Several addresses would go out as separate 1:1 texts, not a group message.
+            require(to.size == 1) { "Group texts aren't supported by the SMS fallback" }
+            require(!SmsGuard.isShortCode(to[0])) { "Texts to short codes aren't sent from the laptop" }
+            val now = System.currentTimeMillis()
+            require(perMinute.tryAcquire(now) && perHour.tryAcquire(now)) { "Too many texts from the laptop; try again later" }
             val sms = if (Build.VERSION.SDK_INT >= 31) context.getSystemService(SmsManager::class.java) else @Suppress("DEPRECATION") SmsManager.getDefault()
-            to.forEach { addr -> sms.sendMultipartTextMessage(addr, null, sms.divideMessage(body), null, null) }
+            sms.sendMultipartTextMessage(to[0], null, sms.divideMessage(body), null, null)
+            notifySent(clientId, to[0], body)
         }
         // The system writes what we sent to the provider (we aren't the default SMS app); report that row.
         val message = if (result.isSuccess) sentRow(to.first(), body, started) else null
@@ -258,6 +329,18 @@ class SmsTexts(private val host: TextsHost) : TextsSource {
             put("message", message ?: JsonNull)
             put("error", result.exceptionOrNull()?.message?.let { JsonPrimitive(it) } ?: JsonNull)
         })
+    }
+
+    /** "Sent from laptop to X" on the phone, for every text the laptop sends. */
+    private fun notifySent(clientId: String, address: String, body: String) = runCatching {
+        val nm = context.getSystemService(NotificationManager::class.java)
+        nm.createNotificationChannel(NotificationChannel(CHANNEL, "eDEX Link texts sent from the laptop", NotificationManager.IMPORTANCE_LOW))
+        val who = contactName(address)?.let { "$it ($address)" } ?: address
+        nm.notify("edexlink-sms:$clientId", NOTIFICATION_ID, NotificationCompat.Builder(context, CHANNEL)
+            .setSmallIcon(android.R.drawable.stat_notify_chat)
+            .setContentTitle("Sent from laptop to $who")
+            .setContentText(body).setStyle(NotificationCompat.BigTextStyle().bigText(body))
+            .setCategory(NotificationCompat.CATEGORY_MESSAGE).setAutoCancel(true).build())
     }
 
     private fun sentRow(address: String, body: String, since: Long): JsonObject? {
@@ -292,5 +375,12 @@ class SmsTexts(private val host: TextsHost) : TextsSource {
         private val THREADS: Uri = Uri.parse("content://mms-sms/conversations?simple=true")
         private val SMS_COLS = arrayOf("_id", "thread_id", "type", "address", "body", "date", "read")
         private val MMS_COLS = arrayOf("_id", "thread_id", "msg_box", "date", "read")
+        /** A text still sending after this long is passed over (it won't hold back newer ones forever). */
+        private const val PENDING_MS = 10 * 60_000L
+        private const val CHANNEL = "edex_link_texts"
+        private const val NOTIFICATION_ID = 4787
+        // Process-wide, so restarting the link doesn't reset them.
+        private val perMinute = SmsGuard.RateLimit(5, 60_000L)
+        private val perHour = SmsGuard.RateLimit(30, 3_600_000L)
     }
 }

@@ -120,8 +120,38 @@ object TextsJson {
      * Merges newest-first SMS and MMS lists (each may hold up to `limit + 1` items) into one page of [limit]
      * messages in chronological order (oldest first, as the laptop shows them), and whether more exist.
      */
-    fun page(sms: List<JsonObject>, mms: List<JsonObject>, limit: Int): Pair<List<JsonObject>, Boolean> {
-        val all = (sms + mms).sortedByDescending { it["time"]!!.jsonPrimitive.longOrNull ?: 0 }
+    fun page(sms: List<JsonObject>, mms: List<JsonObject>, limit: Int): Pair<List<JsonObject>, Boolean> =
+        pick(sms + mms, limit) { it["time"]!!.jsonPrimitive.longOrNull ?: 0 }
+
+    /** [page] over anything with a time in ms, so MMS rows are only expanded (parts, addresses) once picked. */
+    fun <T> pick(items: List<T>, limit: Int, time: (T) -> Long): Pair<List<T>, Boolean> {
+        val all = items.sortedByDescending(time)
         return all.take(limit).reversed() to (all.size > limit)
+    }
+}
+
+/**
+ * Guards on texts the laptop asks the phone to send (a compromised laptop must not be able to text premium
+ * numbers or spam): short codes are refused and sending is rate-limited. Pure, unit-tested.
+ */
+object SmsGuard {
+    /**
+     * A short code (5–6 digit premium/service numbers) or anything else that isn't a full phone number: fewer
+     * than 7 digits, or letters (alphanumeric sender ids can't be texted anyway).
+     */
+    fun isShortCode(address: String): Boolean {
+        val a = address.trim()
+        if (a.any { it.isLetter() }) return true
+        return a.count { it.isDigit() } < 7
+    }
+
+    /** At most [max] sends in any [windowMs]; [tryAcquire] records a send when allowed. */
+    class RateLimit(private val max: Int, private val windowMs: Long) {
+        private val times = ArrayDeque<Long>()
+        @Synchronized fun tryAcquire(now: Long): Boolean {
+            while (times.isNotEmpty() && now - times.first() >= windowMs) times.removeFirst()
+            if (times.size >= max) return false
+            times.addLast(now); return true
+        }
     }
 }
