@@ -19,6 +19,8 @@ interface TextsSource {
     fun handle(t: String, b: JsonObject)
     /** file.get for an attachment id from a `<message>`; false when the ref isn't ours. */
     fun fileGet(xferId: String, ref: String): Boolean = false
+    /** A link came up: send what arrived while it was down. */
+    fun onConnected() {}
 }
 
 /** What a [TextsSource] gets from the link: the session, the feature switch and file offers. */

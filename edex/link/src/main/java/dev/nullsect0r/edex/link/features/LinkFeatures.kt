@@ -39,15 +39,20 @@ class LinkFeatures(private val context: Context, private val session: LinkSessio
     }
 
     fun start() { notif.start(); calls.start(); media.start(); texts.start() }
-    fun stop() { notif.stop(); calls.stop(); media.stop(); texts.stop(); find.stop() }
-    fun onReset() { notif.resync() }
+    fun stop() { notif.stop(); calls.stop(); media.stop(); texts.stop(); find.stop(); files.stop() }
+    fun onReset() { notif.resync(); find.stop() }
 
     private var connected = false
 
-    /** On (re)connection: current notifications and media go out once the laptop's features are known. */
+    /**
+     * On (re)connection: current notifications, media and texts that arrived meanwhile go out once the
+     * laptop's features are known. On disconnect the laptop's media notification goes away (its buttons
+     * would only queue controls that play hours later).
+     */
     fun onLinksChanged(isConnected: Boolean) {
         files.onLinksChanged()
-        if (isConnected && !connected) { notif.resync(); media.refresh() }
+        if (isConnected && !connected) { notif.resync(); media.refresh(); texts.onConnected() }
+        if (!isConnected && connected) media.onDisconnected()
         connected = isConnected
     }
 
@@ -55,13 +60,15 @@ class LinkFeatures(private val context: Context, private val session: LinkSessio
         val b = env.b
         when {
             env.t == "notif.action" || env.t == "notif.dismiss" -> notif.handle(env.t, b)
-            env.t == "call.silence" -> calls.silence()
+            env.t == "call.silence" -> if (on(LinkFeature.Calls)) calls.silence()
             env.t == "find.ring" -> if (on(LinkFeature.FindPhone)) find.set(b["on"]?.jsonPrimitive?.content == "true")
             env.t == "find.state" -> find.onLaptopState(b["ringing"]?.jsonPrimitive?.content == "true")
             env.t == "clip.set" -> clip.onSet(b)
             env.t == "file.get" -> {
                 val id = b["xfer_id"]?.jsonPrimitive?.content; val ref = b["ref"]?.jsonPrimitive?.content
-                if (id == null || ref == null || !texts.fileGet(id, ref)) files.reject(id ?: return, "declined")
+                // The id names a file in app storage: only the protocol's 128-bit hex goes further.
+                if (!FileChecks.xferId(id)) return
+                if (ref == null || !texts.fileGet(id!!, ref)) files.reject(id!!, "declined")
             }
             env.t.startsWith("file.") -> files.handle(env.t, b)
             env.t == "media.state" -> media.showLaptop(b)
