@@ -40,3 +40,4 @@ All new code lives in `edex/*` modules. Every touched upstream file is listed he
 | `app/ui/.../launcher/SharedLauncherActivity.kt` | `EdexUpdates.controller?.autoCheck()` | daily background check |
 | `app/ui/.../launcher/widgets/clock/ClockWidget.kt` (0.1.5) | clock column height measured; `StatusCardSlot` places the card | status widget position |
 | `core/preferences/.../Module.kt` (0.1.5) | `EdexLookBackup` registered as Backupable | eDEX settings in backups |
+| `app/ui/src/main/java/de/mm20/launcher2/ui/component/NavBarEffects.kt` | charging bubbles only while resumed, 30 fps, not when full | upstream #2131: ~97 % CPU at 120 Hz while charging |

@@ -35,8 +35,8 @@ fun NavBarEffects(
         suspend fun update(intent: Intent?, retryOnZeroCurrent: Boolean = false) {
             if (intent == null) return
             val status = intent.getIntExtra(BatteryManager.EXTRA_STATUS, -1)
-            val charging =
-                status == BatteryManager.BATTERY_STATUS_CHARGING || status == BatteryManager.BATTERY_STATUS_FULL
+            // eDEX: no bubbles once full; nothing flows, and a phone left on the charger shouldn't animate all night.
+            val charging = status == BatteryManager.BATTERY_STATUS_CHARGING
             if (charging) {
                 val bm = context.getSystemService(Context.BATTERY_SERVICE) as BatteryManager
                 val current = bm.getLongProperty(BatteryManager.BATTERY_PROPERTY_CURRENT_NOW)
@@ -79,14 +79,26 @@ fun NavBarEffects(
 
     val dp = LocalDensity.current.density
 
-    LaunchedEffect(intensity) {
+    // eDEX (upstream #2131): animate only while the launcher is resumed, and at 30 fps instead of every display
+    // frame (120 Hz on recent phones redrew the whole screen at ~97 % CPU while charging). Two physics steps per
+    // tick keep the original 60 Hz motion.
+    val lifecycle = androidx.lifecycle.compose.LocalLifecycleOwner.current.lifecycle
+    val resumed by lifecycle.currentStateFlow.collectAsState()
+    val active = resumed.isAtLeast(androidx.lifecycle.Lifecycle.State.RESUMED)
+
+    LaunchedEffect(intensity, active) {
         bubbles = Array(intensity) {
             FloatArray(6) { 0f }
         }
-        if (intensity == 0) return@LaunchedEffect
+        if (intensity == 0 || !active) return@LaunchedEffect
+        var step = 0
         while (isActive) {
+            if (step % 2 == 0) {
+                withInfiniteAnimationFrameMillis {}
+                delay(25)
+            }
+            step++
             val newBubbles = Array(intensity) { FloatArray(6) { 0f } }
-            withInfiniteAnimationFrameMillis {}
             for (i in 0 until intensity) {
                 val bubble = newBubbles[i]
                 val oldBubble = bubbles[i]
