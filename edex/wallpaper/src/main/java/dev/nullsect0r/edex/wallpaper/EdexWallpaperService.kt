@@ -2,6 +2,8 @@
 package dev.nullsect0r.edex.wallpaper
 
 import android.content.SharedPreferences
+import android.database.ContentObserver
+import android.provider.Settings
 import android.graphics.Bitmap
 import android.graphics.ImageDecoder
 import android.graphics.SurfaceTexture
@@ -21,6 +23,8 @@ import android.view.SurfaceHolder
 /**
  * Procedural eDEX live wallpaper. Renders on its own GL thread at ~30 fps only while visible;
  * the launcher passes page-scroll parallax through the standard wallpaper offsets.
+ * With the system "Remove animations" setting on (animator duration scale 0), or a look without
+ * animation (Minimal), it draws a single static frame, keeps video paused and ignores parallax.
  */
 class EdexWallpaperService : WallpaperService() {
     override fun onCreateEngine(): Engine = EdexEngine()
@@ -48,6 +52,8 @@ class EdexWallpaperService : WallpaperService() {
         private var parallax = 0f
         private var parallaxY = 0f
         private var dirty = true
+        @Volatile private var reduced = false
+        private var frozenTime = 0f
         private val start = SystemClock.elapsedRealtime()
         private val prefs = EdexWallpaperPrefs.prefs(this@EdexWallpaperService)
 
@@ -56,14 +62,40 @@ class EdexWallpaperService : WallpaperService() {
                 if (!visible) return
                 val t0 = SystemClock.uptimeMillis()
                 draw()
-                gl.postAtTime(this, t0 + FRAME_MS)
+                if (!reduced) gl.postAtTime(this, t0 + FRAME_MS)
             }
         }
+
+        private val motionObserver = object : ContentObserver(gl) {
+            override fun onChange(selfChange: Boolean) = applyMotionSetting()
+        }
+
+        /** System "Remove animations", or a look without animation (Minimal). */
+        private fun motionReduced(): Boolean =
+            Settings.Global.getFloat(contentResolver, Settings.Global.ANIMATOR_DURATION_SCALE, 1f) == 0f ||
+                prefs.getBoolean(EdexWallpaperPrefs.KEY_STILL, false)
+
+        /** Runs on the GL thread. Freezes or resumes the render loop and video. */
+        private fun applyMotionSetting() {
+            val r = motionReduced()
+            if (r == reduced) return
+            if (r) frozenTime = elapsed()
+            reduced = r
+            player?.let { runCatching { if (visible && !r) it.start() else it.pause() } }
+            gl.removeCallbacks(frame)
+            if (visible) gl.post(frame) else draw()
+        }
+
+        private fun elapsed() = (SystemClock.elapsedRealtime() - start) / 1000f % 3600f
 
         override fun onCreate(surfaceHolder: SurfaceHolder) {
             super.onCreate(surfaceHolder)
             setOffsetNotificationsEnabled(true)
             prefs.registerOnSharedPreferenceChangeListener(this)
+            reduced = motionReduced()
+            contentResolver.registerContentObserver(
+                Settings.Global.getUriFor(Settings.Global.ANIMATOR_DURATION_SCALE), false, motionObserver,
+            )
         }
 
         override fun onSurfaceCreated(holder: SurfaceHolder) {
@@ -87,7 +119,7 @@ class EdexWallpaperService : WallpaperService() {
 
         override fun onVisibilityChanged(v: Boolean) {
             visible = v
-            gl.post { player?.let { runCatching { if (v) it.start() else it.pause() } } }
+            gl.post { player?.let { runCatching { if (v && !reduced) it.start() else it.pause() } } }
             gl.removeCallbacks(frame)
             if (v) gl.post(frame)
         }
@@ -98,11 +130,13 @@ class EdexWallpaperService : WallpaperService() {
         }
 
         override fun onSharedPreferenceChanged(p: SharedPreferences?, key: String?) {
+            if (key == EdexWallpaperPrefs.KEY_STILL) { gl.post { applyMotionSetting() }; return }
             gl.post { dirty = true; if (!visible) draw() }
         }
 
         override fun onDestroy() {
             prefs.unregisterOnSharedPreferenceChangeListener(this)
+            contentResolver.unregisterContentObserver(motionObserver)
             visible = false
             gl.removeCallbacks(frame)
             gl.post {
@@ -150,6 +184,8 @@ class EdexWallpaperService : WallpaperService() {
             return try {
                 videoTex = newTexture(GLES20.GL_LINEAR, GLES20.GL_CLAMP_TO_EDGE, GLES11Ext.GL_TEXTURE_EXTERNAL_OES)
                 val st = SurfaceTexture(videoTex).also { videoSt = it }
+                // Reduced motion: the paused player still delivers the first frame; draw it once it lands.
+                st.setOnFrameAvailableListener({ if (reduced) draw() }, gl)
                 val surf = Surface(st).also { videoSurface = it }
                 player = MediaPlayer().apply {
                     setDataSource(this@EdexWallpaperService, uri)
@@ -159,7 +195,7 @@ class EdexWallpaperService : WallpaperService() {
                     setOnVideoSizeChangedListener { _, w, h -> texW = w.toFloat(); texH = h.toFloat() }
                     prepare()
                     texW = videoWidth.toFloat().coerceAtLeast(1f); texH = videoHeight.toFloat().coerceAtLeast(1f)
-                    if (visible) start()
+                    if (visible && !reduced) start() else seekTo(0)
                 }
                 true
             } catch (e: Exception) {
@@ -211,9 +247,9 @@ class EdexWallpaperService : WallpaperService() {
             GLES20.glViewport(0, 0, width, height)
             p.use()
             p.f2("uRes", width.toFloat(), height.toFloat())
-            p.f("uTime", (SystemClock.elapsedRealtime() - start) / 1000f % 3600f)
-            p.f("uPar", parallax)
-            p.f("uParY", parallaxY)
+            p.f("uTime", if (reduced) frozenTime else elapsed())
+            p.f("uPar", if (reduced) 0f else parallax)
+            p.f("uParY", if (reduced) 0f else parallaxY)
             val bg = prefs.getInt(EdexWallpaperPrefs.KEY_BG, 0xFF070907.toInt())
             val ac = prefs.getInt(EdexWallpaperPrefs.KEY_ACCENT, 0xFF00D4FF.toInt())
             p.f3("uBg", r(bg), g(bg), b(bg))

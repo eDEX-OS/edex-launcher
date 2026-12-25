@@ -41,6 +41,7 @@ import dev.nullsect0r.edex.wallpaper.EdexWallpaperPrefs
 import de.mm20.launcher2.preferences.edex.EdexLookSettings
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.withContext
 import org.koin.compose.koinInject
 import java.util.Locale
@@ -55,6 +56,12 @@ fun BoxScope.EdexChromeOverlay() {
     val accentArgb = accent.toArgb()
     LaunchedEffect(bgArgb, accentArgb) {
         withContext(Dispatchers.IO) { EdexWallpaperPrefs.setColors(ctx, bgArgb, accentArgb) }
+    }
+    // Minimal: freeze the live background. Wait for the real value so it does not flicker on start.
+    val still by remember { settings.chrome.map { it.still } }.collectAsState(null)
+    LaunchedEffect(still) {
+        val s = still ?: return@LaunchedEffect
+        withContext(Dispatchers.IO) { EdexWallpaperPrefs.setStill(ctx, s) }
     }
     if (chrome.isEmpty) return
 
