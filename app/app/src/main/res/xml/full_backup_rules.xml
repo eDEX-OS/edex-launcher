@@ -5,4 +5,10 @@
     <include domain="sharedpref" path="."/>
     <exclude domain="sharedpref" path="nextcloud.xml" />
     <exclude domain="sharedpref" path="owncloud.xml" />
+    <!-- eDEX: Aetheris pairing and eDEX Link state are tied to Keystore keys that don't move with a backup. -->
+    <exclude domain="sharedpref" path="edex_aetheris.xml" />
+    <exclude domain="sharedpref" path="edex_link.xml" />
+    <exclude domain="sharedpref" path="edex_link_identity.xml" />
+    <exclude domain="sharedpref" path="edex_link_sms.xml" />
+    <exclude domain="database" path="edex_link.db" />
 </full-backup-content>

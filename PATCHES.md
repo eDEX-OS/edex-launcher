@@ -40,3 +40,5 @@ All new code lives in `edex/*` modules. Every touched upstream file is listed he
 | `app/ui/.../launcher/SharedLauncherActivity.kt` | `EdexUpdates.controller?.autoCheck()` | daily background check |
 | `app/ui/.../launcher/widgets/clock/ClockWidget.kt` (0.1.5) | clock column height measured; `StatusCardSlot` places the card | status widget position |
 | `core/preferences/.../Module.kt` (0.1.5) | `EdexLookBackup` registered as Backupable | eDEX settings in backups |
+| `app/ui/src/main/AndroidManifest.xml` (review) | `AetherisActivity` not exported; `aetheris://pair` on an exported `AetherisPairLink` alias | other apps can't send chat messages as the owner |
+| `app/app/src/main/res/xml/{full_backup_rules,data_extraction_rules}.xml` | exclude `edex_aetheris.xml`, `edex_link*.xml`, `edex_link.db` | pairing/Link state is bound to Keystore keys that don't restore |
