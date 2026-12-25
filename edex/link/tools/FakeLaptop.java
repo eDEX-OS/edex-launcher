@@ -34,6 +34,15 @@ public class FakeLaptop {
     static int dropAfterMs = Integer.getInteger("drop", 0);
     static volatile OutputStream activeOut;
     static volatile Socket activeSock;
+    static volatile String activeKind;
+    /** Authenticated links by kind (after hello): {out, socket}. lan is preferred as the active link. */
+    static final Map<String, Object[]> links = new LinkedHashMap<>();
+    static synchronized void useLink(String kind) throws IOException {
+        Object[] l = links.get(kind); if (l == null) return;
+        activeOut = (OutputStream) l[0]; activeSock = (Socket) l[1]; activeKind = kind;
+        send(activeOut, "{\"t\":\"link.use\",\"b\":{\"link\":\"" + kind + "\"}}");
+        System.out.println("ACTIVE " + kind + " (links " + links.keySet() + ")");
+    }
     static Map<String, String[]> offers = new HashMap<>(); // xfer_id -> {name,size,sha}
     static Map<String, Long> received = new HashMap<>();
     static File outFile; static String outId; static long dropAt = -1; static long phoneHas = -1;
@@ -139,7 +148,7 @@ public class FakeLaptop {
             while (off < all.length) {
                 if (id.equals(cancelled)) { System.out.println("file send stopped (cancelled) at " + off); return; }
                 if (slowMs > 0) Thread.sleep(slowMs);
-                int n = (int) Math.min(slowMs > 0 ? 65536 : 262144, all.length - off);
+                int n = (int) Math.min("bt".equals(activeKind) ? 16384 : slowMs > 0 ? 65536 : 262144, all.length - off); // §6.2: 16 KiB on bt
                 binary(out, "{\"xfer_id\":\"" + outId + "\",\"offset\":" + off + "}", all, (int) off, n);
                 off += n;
                 if (dropAt > 0 && off >= dropAt) { System.out.println("DROP mid-transfer at " + off); dropAt = -1; activeSock.close(); return; }
@@ -158,7 +167,9 @@ public class FakeLaptop {
             System.out.println("TLS ok alpn=" + s.getApplicationProtocol() + " proto=" + s.getSession().getProtocol() + " phoneFp=" + phoneFp);
             DataInputStream in = new DataInputStream(new BufferedInputStream(s.getInputStream()));
             OutputStream out = s.getOutputStream();
-            activeOut = out; activeSock = s;
+            if (links.isEmpty()) { activeOut = out; activeSock = s; }
+            String myKind = null;
+            try {
             long started = System.currentTimeMillis();
             boolean helloSeen = false;
             while (true) {
@@ -212,7 +223,12 @@ public class FakeLaptop {
                         if (!session.equals(field(json, "session"))) System.out.println("SESSION MISMATCH (phone " + field(json, "session") + ")");
                         send(out, "{\"t\":\"link.candidates\",\"b\":{\"lan\":[{\"host\":\"10.0.2.2\",\"port\":" + PORT + "}]"
                             + (System.getProperty("bt") != null ? ",\"bt\":{\"addr\":\"" + System.getProperty("bt") + "\",\"rfcomm_uuid\":\"8f3c0f5e-4c1a-4f2b-9d0e-6e1d2a7b3c10\",\"psm\":" + Integer.getInteger("psm", 0) + "}" : "") + "}}");
-                        send(out, "{\"t\":\"link.use\",\"b\":{\"link\":\"" + field(json, "link") + "\"}}");
+                        myKind = field(json, "link");
+                        synchronized (FakeLaptop.class) {
+                            Object[] old = links.put(myKind, new Object[]{out, s});
+                            if (old != null && old[1] != s) try { ((Socket) old[1]).close(); } catch (IOException e) {}
+                            useLink(links.containsKey("lan") ? "lan" : myKind);
+                        }
                         if (outFile != null && phoneHas >= 0 && phoneHas < outFile.length()) { System.out.println("RESUME file from " + phoneHas); sendFileFrom(out, phoneHas); }
                         break;
                     }
@@ -232,6 +248,19 @@ public class FakeLaptop {
                     case "pair.revoke": System.out.println("PHONE pair.revoke: unpaired"); new File("pair_id").delete(); break;
                     case "file.cancel": cancelled = field(json, "xfer_id"); System.out.println("PHONE file.cancel " + cancelled); break;
                     default: break;
+                }
+            }
+            } finally {
+                if (myKind != null) synchronized (FakeLaptop.class) {
+                    Object[] l = links.get(myKind);
+                    if (l != null && l[1] == s) {
+                        links.remove(myKind);
+                        System.out.println("LINK DOWN " + myKind + " (links " + links.keySet() + ")");
+                        if (activeSock == s) {
+                            activeOut = null; activeSock = null;
+                            if (!links.isEmpty()) try { useLink(links.containsKey("lan") ? "lan" : links.keySet().iterator().next()); } catch (IOException e) {}
+                        }
+                    }
                 }
             }
         } catch (EOFException e) { System.out.println("link closed by phone");
