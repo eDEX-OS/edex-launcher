@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
-// BLE presence (PROTOCOL §6.2, §10.5): a hardware-filtered background scan for the laptop's service UUID,
-// delivered by PendingIntent so it works while the app sleeps. A match on the rotating id (current or
+// BLE presence (PROTOCOL §6.2, §10.5): a hardware-filtered background scan for the laptop's advert,
+// delivered by PendingIntent so it works while the app sleeps. The advert carries the rotating id as service
+// data keyed by the service UUID and no UUID list (link-daemon ble.rs: both don't fit 31 bytes), so the filter
+// matches on service data; a service-UUID filter only looks at UUID lists and never matches. A match on the rotating id (current or
 // previous 15-minute epoch) wakes the link.
 package dev.nullsect0r.edex.link.net
 
@@ -21,7 +23,7 @@ import dev.nullsect0r.edex.link.proto.Crypto
 import dev.nullsect0r.edex.link.proto.Link
 
 object BlePresence {
-    private val SERVICE = ParcelUuid.fromString(Link.BLE_SERVICE_UUID)
+    private val SERVICE by lazy { ParcelUuid.fromString(Link.BLE_SERVICE_UUID) }
     @Volatile var lastSeen = 0L; private set
     /** CompanionDeviceManager presence feeds the same signal as a BLE sighting. */
     fun markSeen() { lastSeen = System.currentTimeMillis() }
@@ -46,7 +48,8 @@ object BlePresence {
     fun start(context: Context) {
         if (!permitted(context)) return
         val scanner = BtLink.adapter(context)?.takeIf { it.isEnabled }?.bluetoothLeScanner ?: return
-        val filter = ScanFilter.Builder().setServiceUuid(SERVICE).build()
+        // Empty data + empty mask: "has service data for this UUID", whatever the id.
+        val filter = ScanFilter.Builder().setServiceData(SERVICE, ByteArray(0), ByteArray(0)).build()
         val settings = ScanSettings.Builder().setScanMode(ScanSettings.SCAN_MODE_LOW_POWER)
             .setCallbackType(ScanSettings.CALLBACK_TYPE_FIRST_MATCH or ScanSettings.CALLBACK_TYPE_MATCH_LOST).build()
         scanning = runCatching { scanner.startScan(listOf(filter), settings, intent(context)) == 0 }.getOrDefault(false)
@@ -66,6 +69,10 @@ object BlePresence {
         return id.contentEquals(Crypto.bleRotatingId(pairId, nowS)) || id.contentEquals(Crypto.bleRotatingId(pairId, nowS - 900))
     }
 
+    private fun serviceData(r: ScanResult): ByteArray? = r.scanRecord?.let { rec ->
+        rec.getServiceData(SERVICE) ?: rec.bytes?.let { BleAdvert.serviceData(it, SERVICE.uuid) }
+    }
+
     class Receiver : BroadcastReceiver() {
         override fun onReceive(context: Context, intent: Intent) {
             val results: List<ScanResult> = if (Build.VERSION.SDK_INT >= 33)
@@ -80,7 +87,7 @@ object BlePresence {
             Thread({
                 try {
                     val pairId = LinkStore.get(context).peer.value?.pairId ?: return@Thread
-                    if (!results.any { matches(pairId, it.scanRecord?.getServiceData(SERVICE)) }) return@Thread
+                    if (!results.any { matches(pairId, serviceData(it)) }) return@Thread
                     lastSeen = System.currentTimeMillis()
                     onSeen?.invoke() ?: dev.nullsect0r.edex.link.LinkService.startIfPaired(context)
                 } catch (e: Exception) {
@@ -89,4 +96,35 @@ object BlePresence {
             }, "edex-link-ble").start()
         }
     }
+}
+
+/** Raw advertising-data parsing (AD structures), for the record bytes and the tests. */
+internal object BleAdvert {
+    private fun structures(adv: ByteArray): List<Pair<Int, ByteArray>> {
+        val out = ArrayList<Pair<Int, ByteArray>>()
+        var i = 0
+        while (i < adv.size) {
+            val len = adv[i].toInt() and 0xFF
+            if (len == 0 || i + 1 + len > adv.size) break
+            out += (adv[i + 1].toInt() and 0xFF) to adv.copyOfRange(i + 2, i + 1 + len)
+            i += 1 + len
+        }
+        return out
+    }
+
+    private fun uuid128(le: ByteArray, off: Int): java.util.UUID {
+        val be = ByteArray(16) { le[off + 15 - it] }
+        val bb = java.nio.ByteBuffer.wrap(be)
+        return java.util.UUID(bb.long, bb.long)
+    }
+
+    /** 128-bit UUIDs in the complete/incomplete UUID lists (AD 0x06/0x07): what a service-UUID filter matches. */
+    fun serviceUuids128(adv: ByteArray): List<java.util.UUID> = structures(adv)
+        .filter { it.first == 0x06 || it.first == 0x07 }
+        .flatMap { (_, d) -> (0 until d.size / 16).map { uuid128(d, it * 16) } }
+
+    /** Service data for a 128-bit [uuid] (AD 0x21), or null. */
+    fun serviceData(adv: ByteArray, uuid: java.util.UUID): ByteArray? = structures(adv)
+        .firstOrNull { (t, d) -> t == 0x21 && d.size >= 16 && uuid128(d, 0) == uuid }
+        ?.second?.let { it.copyOfRange(16, it.size) }
 }
