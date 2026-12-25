@@ -62,7 +62,9 @@ object AetherisRuntime {
                 block(); backoff = 2_000L
             } catch (e: AetherisException) {
                 Log.w(TAG, "$name: ${e.status} ${e.message}")
-                if (e.status == 401 || e.status == 403) return
+                // A real sign-out bumps the session and cancels this loop; a 401 for a just-rotated
+                // token is retried with the new one.
+                if (e.status == 403) return
             } catch (e: Exception) {
                 Log.w(TAG, "$name: ${e.message}")
             }
@@ -128,6 +130,16 @@ object AetherisRuntime {
             .setPriority(if (high) NotificationCompat.PRIORITY_HIGH else NotificationCompat.PRIORITY_DEFAULT)
             .setContentIntent(pi)
             .setAutoCancel(true)
+            // The lock screen shows only that something arrived, never the text.
+            .setVisibility(NotificationCompat.VISIBILITY_PRIVATE)
+            .setPublicVersion(
+                NotificationCompat.Builder(context, CHANNEL)
+                    .setSmallIcon(android.R.drawable.stat_notify_chat)
+                    .setContentTitle("Aetheris: new message")
+                    .setContentIntent(pi)
+                    .setAutoCancel(true)
+                    .build()
+            )
             .build()
         NotificationManagerCompat.from(context).notify(id, n)
     }

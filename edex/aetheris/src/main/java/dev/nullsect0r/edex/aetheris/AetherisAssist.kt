@@ -115,7 +115,12 @@ object AetherisAssist {
             } catch (e: kotlinx.coroutines.CancellationException) {
                 throw e
             } catch (e: Exception) {
-                _state.value = State(q, Status.Failed, error = e.message ?: "Couldn't reach Aetheris")
+                val signedOut = e is AetherisException && e.status == 401 && !store.paired.value
+                _state.value = State(q, Status.Failed, error = if (signedOut) {
+                    "Aetheris signed this launcher out. Pair again in Settings → Integrations → Aetheris."
+                } else {
+                    "Couldn't reach Aetheris. Check your connection and try again."
+                })
             }
         }
     }

@@ -58,11 +58,19 @@ class AetherisWidget : AppWidgetProvider() {
             val questions = threads.sumOf { (it["pending_questions"]?.jsonPrimitive?.doubleOrNull ?: 0.0).toInt() }
             val usage = threads.firstOrNull { it.str("id") == "main" }?.get("usage") as? JsonObject
             val parts = mutableListOf("$working working")
-            if (questions > 0) parts += "$questions ?"
+            if (questions > 0) parts += "$questions waiting"
             var color = 0xFFE3E8E6.toInt()
             if (usage != null && usage.str("enabled") == "true") {
                 val used = usage["used"]?.jsonPrimitive?.doubleOrNull
-                if (used != null) parts += "week ${used.toInt()}%"
+                // The level as a word too, not only as a colour.
+                val level = when (usage.str("level")) {
+                    "green" -> "on track"
+                    "yellow" -> "a bit high"
+                    "orange" -> "high"
+                    "red" -> "very high"
+                    else -> null
+                }
+                if (used != null) parts += "week ${used.toInt()}%" + (level?.let { " ($it)" } ?: "")
                 color = when (usage.str("level")) {
                     "green" -> 0xFF5FD7A0.toInt()
                     "yellow" -> 0xFFE6C26E.toInt()

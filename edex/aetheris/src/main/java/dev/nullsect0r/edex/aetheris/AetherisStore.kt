@@ -42,6 +42,9 @@ class AetherisStore private constructor(context: Context) {
     val expiresAt: Double get() = prefs.getFloat("expires_at", 0f).toDouble()
     val rotatedAt: Long get() = prefs.getLong("rotated_at", 0L)
 
+    /** The server signed this launcher out (a confirmed 401). Cleared by the next pairing. */
+    val signedOut: Boolean get() = prefs.getBoolean("signed_out", false)
+
     /** Show notifications from the stream (off by default: the Aetheris app already pushes). */
     var notifications: Boolean
         get() = prefs.getBoolean("notifications", false)
@@ -56,6 +59,7 @@ class AetherisStore private constructor(context: Context) {
             .putString("server", server).putString("token", token).putLong("device_id", deviceId)
             .putString("instance", instance).putFloat("expires_at", (expiresAt ?: 0.0).toFloat())
             .putLong("rotated_at", System.currentTimeMillis())
+            .putBoolean("signed_out", false)
             .commit()
         _paired.value = true
         _session.value++
@@ -68,6 +72,13 @@ class AetherisStore private constructor(context: Context) {
 
     fun clear() {
         prefs.edit().clear().commit()
+        _paired.value = false
+        _session.value++
+    }
+
+    /** Like [clear], but remembers that the server ended the pairing (not the owner). */
+    fun signOut() {
+        prefs.edit().clear().putBoolean("signed_out", true).commit()
         _paired.value = false
         _session.value++
     }
