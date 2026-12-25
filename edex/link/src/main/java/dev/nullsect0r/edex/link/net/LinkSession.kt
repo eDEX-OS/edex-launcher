@@ -106,6 +106,7 @@ class LinkSession(
             conn.close(); error("protocol version")
         }
         conn.peerHello = h.b
+        conn.handshakeDone()
         links.put(conn.link, conn)?.takeIf { it !== conn }?.close()
         if (active == null || active?.isClosed == true) active = conn
         conn.start(::onFrame, ::onClosed)

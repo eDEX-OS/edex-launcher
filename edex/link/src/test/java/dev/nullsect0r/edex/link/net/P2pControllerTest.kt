@@ -17,10 +17,11 @@ import org.junit.Test
 class P2pControllerTest {
     private class FakeRadio : P2pRadio {
         var joinError: String? = null
+        var joinDelayMs = 0L
         var hotspot = HotspotResult("DIRECT-phone", "secretpass")
         val calls = mutableListOf<String>()
         override var onHotspotStopped: (() -> Unit)? = null
-        override suspend fun joinGroup(ssid: String, passphrase: String, freqMhz: Int?, groupOwner: String?): String? { calls += "join $ssid $passphrase $freqMhz"; return joinError }
+        override suspend fun joinGroup(ssid: String, passphrase: String, freqMhz: Int?, groupOwner: String?): String? { calls += "join $ssid $passphrase $freqMhz"; if (joinDelayMs > 0) delay(joinDelayMs); return joinError }
         override fun leaveGroup() { calls += "leave" }
         override suspend fun startHotspot(): HotspotResult { calls += "hotspot"; return hotspot }
         override fun stopHotspot() { calls += "stopHotspot" }
@@ -36,8 +37,9 @@ class P2pControllerTest {
         var now = 1_000_000L
         var lastP2pBulk = 0L
         override fun send(t: String, b: JsonObject) { sent += t to b }
-        override suspend fun dial(host: String, port: Int): Boolean {
-            dials += "$host:$port"
+        val dialTimeouts = mutableListOf<Long>()
+        override suspend fun dial(host: String, port: Int, timeoutMs: Long): Boolean {
+            dials += "$host:$port"; dialTimeouts += timeoutMs
             return ("$host:$port" in reachable).also { if (it) link = true }
         }
         override fun hasLink() = link
@@ -100,7 +102,7 @@ class P2pControllerTest {
 
     @Test fun dialsStopAtTheOfferBudget() = runBlocking {
         val slow = P2pController(radio, object : P2pHost by host {
-            override suspend fun dial(host: String, port: Int): Boolean { this@P2pControllerTest.host.now += 10_000; return this@P2pControllerTest.host.dial(host, port) }
+            override suspend fun dial(host: String, port: Int, timeoutMs: Long): Boolean { this@P2pControllerTest.host.now += 10_000; return this@P2pControllerTest.host.dial(host, port, timeoutMs) }
         }, dialAttempts = 8, dialSpacingMs = 1, offerBudgetMs = 40_000)
         slow.onControl("link.p2p.offer", offer)
         assertEquals(4, host.dials.size) // 4 × 10 s reaches the 40 s budget: answer before the laptop's 45 s
@@ -264,5 +266,36 @@ class P2pControllerTest {
         c.shutdown()
         assertEquals("link.p2p.close", host.types().last())
         assertEquals(P2pController.Mode.Idle, c.mode)
+    }
+
+    /** A join that hangs (connect() callback never comes, group never forms) must still be answered in the budget. */
+    @Test fun hangingJoinAnswersOkFalseInsideTheBudget() = runBlocking {
+        radio.joinDelayMs = 60_000
+        val quick = P2pController(radio, host, dialAttempts = 2, dialSpacingMs = 1, offerBudgetMs = 1_500, minDialMs = 500)
+        val t0 = System.currentTimeMillis()
+        quick.onControl("link.p2p.offer", offer)
+        val took = System.currentTimeMillis() - t0
+        assertTrue("took $took ms", took in 900..1_400) // budget minus the time kept for the dial
+        assertEquals("Wi-Fi Direct join timed out", host.sent.single().second["error"]!!.jsonPrimitive.content)
+        assertEquals("false", host.sent.single().second["ok"]!!.jsonPrimitive.content)
+        assertTrue("leave" in radio.calls) // a half-made group is removed
+        assertEquals(P2pController.Mode.Idle, quick.mode)
+    }
+
+    /** Each dial is capped by what's left of the 40 s budget (TLS + hello can't overrun the laptop's 45 s). */
+    @Test fun dialTimeoutShrinksWithTheBudget() = runBlocking {
+        val slow = P2pController(radio, object : P2pHost by host {
+            override suspend fun dial(host: String, port: Int, timeoutMs: Long): Boolean { this@P2pControllerTest.host.now += 15_000; return this@P2pControllerTest.host.dial(host, port, timeoutMs) }
+        }, dialAttempts = 8, dialSpacingMs = 1, offerBudgetMs = 40_000)
+        slow.onControl("link.p2p.offer", offer)
+        // 40 s left → 10 s cap, 25 s → 10 s, 10 s → 10 s; then -5 s: no more dials.
+        assertEquals(listOf(10_000L, 10_000L, 10_000L), host.dialTimeouts)
+        host.dialTimeouts.clear(); host.dials.clear(); host.sent.clear(); host.now = 1_000_000L
+        val slower = P2pController(radio, object : P2pHost by host {
+            override suspend fun dial(host: String, port: Int, timeoutMs: Long): Boolean { this@P2pControllerTest.host.now += 12_000; return this@P2pControllerTest.host.dial(host, port, timeoutMs) }
+        }, dialAttempts = 8, dialSpacingMs = 1, offerBudgetMs = 40_000)
+        slower.onControl("link.p2p.offer", offer)
+        assertEquals(listOf(10_000L, 10_000L, 10_000L, 4_000L), host.dialTimeouts) // the last one gets only what's left
+        assertEquals("false", host.sent.single().second["ok"]!!.jsonPrimitive.content)
     }
 }

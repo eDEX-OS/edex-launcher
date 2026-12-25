@@ -69,6 +69,7 @@ object LinkPairing {
         if (lastError != null) android.util.Log.i("EdexLink", "pairing: dial failed", lastError)
         val c = conn ?: throw PairingException("Couldn't reach the laptop. Make sure eDEX is open on it and both are online, then scan a new code.")
         if (!job.isActive) { c.close(); job.ensureActive() }
+        c.handshakeDone() // TLS is up; the user may take minutes to confirm, so no read timeout from here
         // A blocking read doesn't notice cancellation: closing the socket ends it. Once the laptop has
         // accepted we're suspended instead, and the socket stays open for pair.revoke below.
         val accepted = java.util.concurrent.atomic.AtomicBoolean(false)
