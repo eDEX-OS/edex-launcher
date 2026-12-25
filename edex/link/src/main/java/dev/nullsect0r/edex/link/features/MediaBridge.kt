@@ -59,8 +59,14 @@ class MediaBridge(private val context: Context, private val session: LinkSession
         runCatching { msm.removeOnActiveSessionsChangedListener(sessionsListener) }
         controllers.forEach { it.unregisterCallback(callback) }
         controllers = emptyList()
-        main.post { hideLaptop() }
+        main.removeCallbacks(sendState)
+        if (instance === this) instance = null
+        // Our own session is always released; the shared notification only if no newer bridge took over.
+        main.post { hideLaptop(cancelNotification = instance == null) }
     }
+
+    /** The link went down: drop the laptop's notification (it comes back with the next media.state). */
+    fun onDisconnected() = main.post { laptopPrevious = emptyList(); hideLaptop() }
 
     private fun rebind(list: List<MediaController>) {
         controllers.forEach { it.unregisterCallback(callback) }
@@ -132,6 +138,8 @@ class MediaBridge(private val context: Context, private val session: LinkSession
 
     private fun sendControl(action: String, position: Long? = null) {
         val id = shown?.id ?: return
+        // Offline, a control would be queued and replayed on the laptop much later: drop it and the notification.
+        if (session.active == null) { main.post { hideLaptop() }; return }
         session.send("media.control", buildJsonObject {
             put("id", JsonPrimitive(id)); put("action", JsonPrimitive(action))
             put("position_ms", position?.let { JsonPrimitive(it) } ?: JsonNull)
@@ -140,6 +148,7 @@ class MediaBridge(private val context: Context, private val session: LinkSession
 
     /** media.state from the laptop: show the most recent playing session (one notification). */
     fun showLaptop(b: JsonObject) = main.post {
+        if (instance !== this) return@post // stopped
         val now = LaptopMedia.parse(b)
         val pick = if (enabled()) LaptopMedia.pick(laptopPrevious, now, shown?.id) else null
         laptopPrevious = now
@@ -186,9 +195,9 @@ class MediaBridge(private val context: Context, private val session: LinkSession
         nm.notify(NOTIFICATION_ID, n.build())
     }
 
-    private fun hideLaptop() {
+    private fun hideLaptop(cancelNotification: Boolean = true) {
         shown = null
-        context.getSystemService(NotificationManager::class.java).cancel(NOTIFICATION_ID)
+        if (cancelNotification) context.getSystemService(NotificationManager::class.java).cancel(NOTIFICATION_ID)
         laptopSession?.run { isActive = false; release() }
         laptopSession = null
     }

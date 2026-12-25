@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
-// Status (PROTOCOL §9.1): status.battery and status.device go out on change only; status.laptop from the
-// laptop is kept in [LaptopStatus] for the connection notification and the widget.
+// Status (PROTOCOL §9.1): status.battery and status.device go out on change only, and only while a link is
+// up (state isn't queued for later: the current state goes out on reconnect); status.laptop from the
+// laptop is kept in [LaptopStatus] for the connection notification and the widget while connected.
 package dev.nullsect0r.edex.link
 
 import android.app.NotificationManager
@@ -158,7 +159,16 @@ class LinkStatus(private val context: Context, private val session: LinkSession)
         LaptopStatus.clear()
     }
 
-    /** Re-sends the current state (after a session reset). */
+    private var connected = false
+
+    /** Link up: send the current state. Link down: forget the laptop's (it sends a fresh one on reconnect). */
+    fun onLinksChanged(isConnected: Boolean) {
+        if (isConnected && !connected) main.post { resend() }
+        if (!isConnected && connected) LaptopStatus.clear()
+        connected = isConnected
+    }
+
+    /** Re-sends the current state (after a session reset or a reconnect). */
     fun resend() {
         last = null; lastDevice = null
         context.registerReceiver(null, IntentFilter(Intent.ACTION_BATTERY_CHANGED))?.let { report(it) }
@@ -179,7 +189,7 @@ class LinkStatus(private val context: Context, private val session: LinkSession)
     }
 
     private fun reportDevice() {
-        if (!on()) return
+        if (!on() || session.active == null) return
         val now = runCatching { currentDevice() }.getOrNull() ?: return
         if (now == lastDevice) return
         lastDevice = now
@@ -187,7 +197,7 @@ class LinkStatus(private val context: Context, private val session: LinkSession)
     }
 
     private fun report(i: Intent) {
-        if (!on()) return
+        if (!on() || session.active == null) return
         val level = i.getIntExtra(BatteryManager.EXTRA_LEVEL, -1)
         val scale = i.getIntExtra(BatteryManager.EXTRA_SCALE, 100).coerceAtLeast(1)
         val pct = if (level < 0) return else level * 100 / scale
