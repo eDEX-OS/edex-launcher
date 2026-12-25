@@ -88,6 +88,42 @@ fun LinkSettingsScreen() {
     var pairing by remember { mutableStateOf<String?>(null) } // null = idle; "" = connecting; else SAS
     var pairingLink by remember { mutableStateOf("") }
     var confirmUnpair by remember { mutableStateOf(false) }
+    // Bumped on resume so permission states re-read after the user comes back from system settings.
+    var refresh by remember { mutableIntStateOf(0) }
+    LifecycleEventEffect(Lifecycle.Event.ON_RESUME) { refresh++ }
+
+    /** The laptop's BT address: from the QR code, else from its link.candidates. */
+    fun btAddressOf(o: PairOffer?): String? = o?.bt ?: store.peer.value?.candidates?.let { c -> Regex("\"addr\":\"([^\"]+)\"").find(c)?.groupValues?.get(1) }
+
+    // Set while the companion dialog started right after pairing is open: bond once it's confirmed.
+    var pendingBond by remember { mutableStateOf<String?>(null) }
+    val companionDialog = rememberLauncherForActivityResult(ActivityResultContracts.StartIntentSenderForResult()) { r ->
+        val addr = pendingBond
+        pendingBond = null
+        if (r.resultCode == Activity.RESULT_OK) {
+            message = "Laptop associated."
+            if (addr != null && !dev.nullsect0r.edex.link.net.BtLink.bonded(context, addr)) dev.nullsect0r.edex.link.net.BtLink.bond(context, addr)
+            refresh++
+        } else message = "Association cancelled."
+    }
+
+    /**
+     * Right after pairing: the CompanionDeviceManager association (system dialog), then the BT bond, when the
+     * laptop's BT address is known and Nearby devices is granted. Returns false when it can't run now.
+     */
+    fun associateNow(addr: String?): Boolean {
+        if (addr == null || !LinkCompanion.supported(context) || !dev.nullsect0r.edex.link.net.BtLink.permitted(context)) return false
+        if (LinkCompanion.associations(context).isNotEmpty()) return false
+        pendingBond = addr
+        LinkCompanion.associate(activity, addr,
+            onChooser = { companionDialog.launch(IntentSenderRequest.Builder(it).build()) },
+            onResult = { _, err ->
+                pendingBond = null
+                if (err != null) message = "Couldn't associate the laptop: $err (try Associate laptop later)."
+                else if (!dev.nullsect0r.edex.link.net.BtLink.bonded(context, addr)) dev.nullsect0r.edex.link.net.BtLink.bond(context, addr)
+            })
+        return true
+    }
 
     fun startPairing(o: PairOffer) {
         pairing = ""
@@ -98,7 +134,8 @@ fun LinkSettingsScreen() {
                 }
                 settings.setOffer(null)
                 LinkService.start(context)
-                message = "Paired with $name. Next, allow eDEX Link to wake when the laptop is nearby (Associate laptop)."
+                message = if (associateNow(btAddressOf(o))) "Paired with $name. Android now asks to let eDEX Link wake when the laptop is nearby."
+                    else "Paired with $name. To let eDEX Link wake when the laptop is nearby, use Associate laptop (needs Nearby devices and the laptop's Bluetooth address)."
             } catch (e: dev.nullsect0r.edex.link.net.PairingException) {
                 message = e.message
             } catch (e: Exception) {
@@ -106,9 +143,6 @@ fun LinkSettingsScreen() {
             } finally { pairing = null }
         }
     }
-    // Bumped on resume so permission states re-read after the user comes back from system settings.
-    var refresh by remember { mutableIntStateOf(0) }
-    LifecycleEventEffect(Lifecycle.Event.ON_RESUME) { refresh++ }
 
     val requestPermissions = rememberLauncherForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) {
         val s = step
@@ -121,10 +155,6 @@ fun LinkSettingsScreen() {
         val o = PairOffer.parse(text)
         if (o == null) message = "That isn't an eDEX Link pairing code."
         else { settings.setOffer(o); startPairing(o) }
-    }
-    val companionDialog = rememberLauncherForActivityResult(ActivityResultContracts.StartIntentSenderForResult()) { r ->
-        if (r.resultCode == Activity.RESULT_OK) { message = "Laptop associated."; refresh++ }
-        else message = "Association cancelled."
     }
 
     // The flow's explanation before each system prompt.
@@ -143,7 +173,7 @@ fun LinkSettingsScreen() {
                 TextButton({
                     when (s) {
                         is Step.Runtime -> requestPermissions.launch(s.permissions.toTypedArray())
-                        is Step.Special -> { step = null; context.startActivity(LinkPermissions.settingsIntent(context, s.access)) }
+                        is Step.Special -> { step = null; LinkPermissions.openSettings(context, s.access) }
                     }
                 }) { Text(action) }
             },
@@ -170,16 +200,12 @@ fun LinkSettingsScreen() {
     if (confirmUnpair) AlertDialog(
         onDismissRequest = { confirmUnpair = false },
         title = { Text("Unpair laptop?") },
-        text = { Text("eDEX Link stops, the laptop is told, and the keys and Bluetooth association are removed. Pair again with a new code.") },
+        text = { Text("eDEX Link stops, the laptop is told, and the keys, Bluetooth pairing and association are removed. Pair again with a new code.") },
         confirmButton = { androidx.compose.material3.Button({ confirmUnpair = false }) { Text("Cancel") } },
         dismissButton = {
             TextButton({
                 confirmUnpair = false
-                scope.launch {
-                    dev.nullsect0r.edex.link.LinkRuntime.unpair(context)
-                    LinkCompanion.disassociateAll(context)
-                    LinkService.stop(context)
-                }
+                scope.launch { dev.nullsect0r.edex.link.LinkRuntime.unpair(context) }
             }) { Text("Unpair", color = MaterialTheme.colorScheme.error) }
         },
     )
@@ -285,11 +311,13 @@ fun LinkSettingsScreen() {
                         else LinkCompanion.associations(context).takeIf { it.isNotEmpty() }?.let { "Associated: " + it.joinToString() }
                             ?: "Lets Android wake eDEX Link when the laptop is in range",
                         onClick = {
-                            LinkCompanion.associate(activity, (offer?.bt ?: p.candidates?.let { c -> Regex("\"addr\":\"([^\"]+)\"").find(c)?.groupValues?.get(1) }),
+                            val addr = btAddressOf(offer)
+                            pendingBond = addr
+                            LinkCompanion.associate(activity, addr,
                                 onChooser = { companionDialog.launch(IntentSenderRequest.Builder(it).build()) },
                                 onResult = { _, err ->
+                                    pendingBond = null
                                     message = err ?: "Laptop associated."
-                                    val addr = offer?.bt ?: p.candidates?.let { c -> Regex("\"addr\":\"([^\"]+)\"").find(c)?.groupValues?.get(1) }
                                     if (err == null && addr != null) dev.nullsect0r.edex.link.net.BtLink.bond(context, addr)
                                 })
                         },
@@ -358,7 +386,8 @@ fun LinkSettingsScreen() {
                 for (t in LinkSettings.Transport.entries) {
                     SwitchPreference(
                         title = t.label,
-                        summary = if (t in disabled) "Off" else "On (chosen automatically)",
+                        summary = if (t == LinkSettings.Transport.WifiDirect && !dev.nullsect0r.edex.link.net.P2pLink.supported()) "Needs Android 13"
+                            else if (t in disabled) "Off" else "On (chosen automatically)",
                         value = t !in disabled,
                         onValueChanged = { settings.setTransportDisabled(t, !it) },
                     )

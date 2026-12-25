@@ -58,17 +58,58 @@ class RelayDialer(private val identity: DeviceIdentity) {
         .pingInterval(30, TimeUnit.SECONDS)
         .build()
 
-    private class Socketish(val ws: WebSocket) : Closeable {
-        val control = LinkedBlockingQueue<JsonObject>()
-        val bytes = LinkedBlockingQueue<ByteArray>()
+    /**
+     * The WebSocket as streams. Both inbound queues are bounded (a malicious relay mustn't be able to fill the
+     * launcher's memory): on overflow the socket is dropped. Binary messages before the
+     * relay reported the peer present are discarded, nobody reads them yet.
+     */
+    internal class Socketish(val ws: WebSocket) : Closeable {
+        val control = LinkedBlockingQueue<JsonObject>(CONTROL_MAX)
+        val bytes = LinkedBlockingQueue<ByteArray>(BYTES_MAX_MESSAGES)
+        private val queuedBytes = java.util.concurrent.atomic.AtomicLong(0)
+        /** Set from the listener, in order with the binary messages (the relay's `peer` message). */
+        @Volatile var peerPresent = false
         @Volatile var failed: Throwable? = null
+
+        /** A text message from the relay; false if it overflowed (the socket is then closed). */
+        fun pushControl(m: JsonObject): Boolean {
+            if (m["t"]?.jsonPrimitive?.content == "peer") peerPresent = m["present"]?.jsonPrimitive?.content == "true"
+            if (control.offer(m)) return true
+            flood("control"); return false
+        }
+
+        /** A binary message from the relay; dropped before the peer is present, closes on overflow. */
+        fun pushBytes(b: ByteArray): Boolean {
+            if (!peerPresent || b.isEmpty()) return true
+            if (b.size > BYTES_MAX_MESSAGE || queuedBytes.get() + b.size > BYTES_MAX_TOTAL || !bytes.offer(b)) { flood("data"); return false }
+            queuedBytes.addAndGet(b.size.toLong())
+            return true
+        }
+
+        /** The socket ended: wake both readers (room is made for the end markers). */
+        fun ended() {
+            if (!bytes.offer(END)) { bytes.clear(); queuedBytes.set(0); bytes.offer(END) }
+            val closed = buildJsonObject { put("t", JsonPrimitive("closed")) }
+            if (!control.offer(closed)) { control.clear(); control.offer(closed) }
+        }
+
+        /** The relay sent more than any honest relay would: drop the socket. */
+        fun flood(what: String) {
+            runCatching { Log.w("EdexLink", "relay: inbound $what over the limit, closing") }
+            failed = IOException("relay flooded ($what)")
+            ws.cancel()
+            bytes.clear(); queuedBytes.set(0) // the connection is dead: free the memory now
+            ended()
+        }
+
         val input = object : InputStream() {
             private var cur: ByteArray = ByteArray(0); private var pos = 0
             override fun read(): Int { val b = ByteArray(1); return if (read(b, 0, 1) < 0) -1 else b[0].toInt() and 0xFF }
             override fun read(b: ByteArray, off: Int, len: Int): Int {
                 while (pos >= cur.size) {
                     val next = bytes.take()
-                    if (next.isEmpty()) return -1 // end marker
+                    if (next.isEmpty()) { bytes.offer(END); return -1 } // end marker (left for later reads)
+                    queuedBytes.addAndGet(-next.size.toLong())
                     cur = next; pos = 0
                 }
                 val n = minOf(len, cur.size - pos)
@@ -82,7 +123,17 @@ class RelayDialer(private val identity: DeviceIdentity) {
                 if (!ws.send(b.toByteString(off, len))) throw IOException("relay closed")
             }
         }
-        override fun close() { ws.close(1000, null); bytes.offer(ByteArray(0)) }
+        override fun close() { ws.close(1000, null); ended() }
+
+        companion object {
+            val END = ByteArray(0)
+            const val CONTROL_MAX = 64
+            const val CONTROL_MAX_CHARS = 64 * 1024
+            const val BYTES_MAX_MESSAGES = 1024
+            /** One relay message carries TLS records (≤ ~16 KiB each); anything near a frame's 1 MiB is abuse. */
+            const val BYTES_MAX_MESSAGE = 1_100_000
+            const val BYTES_MAX_TOTAL = 8L * 1024 * 1024
+        }
     }
 
     private fun open(url: String): Socketish {
@@ -91,15 +142,18 @@ class RelayDialer(private val identity: DeviceIdentity) {
         val ws = http.newWebSocket(Request.Builder().url(url).build(), object : WebSocketListener() {
             override fun onOpen(webSocket: WebSocket, response: Response) { ready.offer(true) }
             override fun onMessage(webSocket: WebSocket, text: String) {
-                runCatching { Link.json.parseToJsonElement(text).jsonObject }.getOrNull()?.let { s.control.offer(it) }
+                if (text.length > Socketish.CONTROL_MAX_CHARS) { s.flood("control size"); return }
+                runCatching { Link.json.parseToJsonElement(text).jsonObject }.getOrNull()?.let { s.pushControl(it) }
             }
-            override fun onMessage(webSocket: WebSocket, bytes: ByteString) { s.bytes.offer(bytes.toByteArray()) }
+            override fun onMessage(webSocket: WebSocket, bytes: ByteString) {
+                if (bytes.size > Socketish.BYTES_MAX_MESSAGE) { s.flood("data size"); return }
+                s.pushBytes(bytes.toByteArray())
+            }
             override fun onFailure(webSocket: WebSocket, t: Throwable, response: Response?) {
-                s.failed = t; ready.offer(false); s.bytes.offer(ByteArray(0)); s.control.offer(buildJsonObject { put("t", JsonPrimitive("closed")) })
+                if (s.failed == null) s.failed = t
+                ready.offer(false); s.ended()
             }
-            override fun onClosed(webSocket: WebSocket, code: Int, reason: String) {
-                s.bytes.offer(ByteArray(0)); s.control.offer(buildJsonObject { put("t", JsonPrimitive("closed")) })
-            }
+            override fun onClosed(webSocket: WebSocket, code: Int, reason: String) { s.ended() }
         })
         s = Socketish(ws)
         if (ready.poll(15, TimeUnit.SECONDS) != true) { s.close(); throw IOException("relay unreachable: ${s.failed?.message}") }

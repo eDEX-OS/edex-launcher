@@ -15,6 +15,8 @@ import android.provider.MediaStore
 import android.provider.OpenableColumns
 import android.util.Log
 import androidx.core.app.NotificationCompat
+import dev.nullsect0r.edex.link.LinkSettings
+import dev.nullsect0r.edex.link.net.BulkPlanner
 import dev.nullsect0r.edex.link.net.LinkSession
 import dev.nullsect0r.edex.link.proto.Crypto
 import kotlinx.coroutines.CoroutineExceptionHandler
@@ -46,6 +48,8 @@ class FileTransfers(private val context: Context, private val session: LinkSessi
         @Volatile var accepted = false
         /** All bytes went out on a link that stayed up; only a link change (resume) sends again. */
         @Volatile var sentAll = false
+        /** Trickling over Bluetooth (big file, nothing faster came up): progress shows an ETA. */
+        @Volatile var trickle = false
         var job: Job? = null
     }
     private class Incoming(val id: String, val name: String, val mime: String, val size: Long, val sha: String, val part: File) {
@@ -85,15 +89,47 @@ class FileTransfers(private val context: Context, private val session: LinkSessi
         })
     }
 
+    private fun allowed(t: LinkSettings.Transport) = t !in LinkSettings.get(context).disabledTransports.value
+
+    /**
+     * Sends from what the laptop holds, on the fastest link. The bulk rule (PROTOCOL §6.4 v1.2): a file larger
+     * than bulk_max_bt_bytes doesn't start while Bluetooth is the only link; the phone raises its hotspot
+     * first, then tries the relay, and only then trickles over Bluetooth with an ETA.
+     */
     private fun pump(o: Outgoing) {
         o.job?.cancel()
         o.job = scope.launch {
             var offset = o.acked
+            var triedP2p = false; var triedRelay = false
             RandomAccessFile(o.file, "r").use { raf ->
                 while (isActive && offset < o.size) {
-                    val link = session.bulkLink()
-                    if (link == null) { delay(1000); offset = o.acked; continue }
-                    val chunk = if (link.link == "bt") 16 * 1024 else 256 * 1024
+                    val plan = BulkPlanner.plan(
+                        remainingBytes = o.size - offset, sizeBytes = o.size, bulkMaxBtBytes = session.bulkMaxBtBytes,
+                        links = session.openLinks(), p2pAllowed = allowed(LinkSettings.Transport.WifiDirect),
+                        relayAllowed = allowed(LinkSettings.Transport.Relay), triedP2p = triedP2p, triedRelay = triedRelay,
+                    )
+                    val name = when (plan) {
+                        BulkPlanner.Plan.Wait -> { delay(1000); offset = o.acked; continue }
+                        BulkPlanner.Plan.RaiseP2p -> {
+                            triedP2p = true
+                            notify(o.id.hashCode(), "Starting Wi-Fi for ${o.name}…", o.acked, o.size)
+                            runCatching { session.fastLinkRaiser?.invoke(true, false) }
+                            continue
+                        }
+                        BulkPlanner.Plan.TryRelay -> {
+                            triedRelay = true
+                            notify(o.id.hashCode(), "Trying the relay for ${o.name}…", o.acked, o.size)
+                            runCatching { session.fastLinkRaiser?.invoke(false, true) }
+                            continue
+                        }
+                        is BulkPlanner.Plan.Trickle -> {
+                            if (!o.trickle) { o.trickle = true; notifyTrickle(o) }
+                            "bt"
+                        }
+                        is BulkPlanner.Plan.Send -> { if (plan.link != "bt") o.trickle = false; plan.link }
+                    }
+                    val link = session.link(name) ?: continue
+                    val chunk = BulkPlanner.chunkBytes(link.link)
                     val n = minOf(chunk.toLong(), o.size - offset).toInt()
                     val buf = ByteArray(n); raf.seek(offset); raf.readFully(buf)
                     val ok = session.sendBinary(buildJsonObject { put("xfer_id", JsonPrimitive(o.id)); put("offset", JsonPrimitive(offset)) }, buf, link)
@@ -188,7 +224,7 @@ class FileTransfers(private val context: Context, private val session: LinkSessi
             "file.accept" -> outgoing[id]?.let { it.acked = b["offset"]?.jsonPrimitive?.longOrNull ?: 0; it.accepted = true; pump(it) }
             "file.progress" -> outgoing[id]?.let { o ->
                 o.acked = b["received"]?.jsonPrimitive?.longOrNull ?: o.acked
-                notify(id.hashCode(), "Sending ${o.name}", o.acked, o.size)
+                if (o.trickle) notifyTrickle(o) else notify(id.hashCode(), "Sending ${o.name}", o.acked, o.size)
                 if (o.job?.isActive != true && !o.sentAll && o.acked < o.size) pump(o)
             }
             "file.done" -> outgoing.remove(id)?.let { o ->
@@ -208,6 +244,15 @@ class FileTransfers(private val context: Context, private val session: LinkSessi
     fun onLinksChanged() {
         outgoing.values.filter { it.accepted && it.acked < it.size }.forEach { if (it.job?.isActive != true) { it.sentAll = false; pump(it) } }
     }
+
+    private fun notifyTrickle(o: Outgoing) {
+        val mins = (BulkPlanner.etaS(o.size - o.acked, BulkPlanner.BT_BYTES_PER_S) + 59) / 60
+        notify(o.id.hashCode(), "Sending ${o.name} over Bluetooth · about $mins min left", o.acked, o.size)
+    }
+
+    /** A transfer is running: an outgoing pump is active, or incoming chunks moved in the last 2 minutes. */
+    fun busy(): Boolean = outgoing.values.any { it.job?.isActive == true } ||
+        (incoming.values.any { it.written < it.size } && System.currentTimeMillis() - session.lastBulkMs < 120_000)
 
     private fun notify(id: Int, title: String, done: Long, total: Long) {
         val nm = context.getSystemService(NotificationManager::class.java)
