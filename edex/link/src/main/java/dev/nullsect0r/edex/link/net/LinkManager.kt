@@ -502,7 +502,8 @@ class LinkManager(
             if (session.active.let { it != null && !it.isClosed }) runCatching { session.send("pair.revoke", JsonObject(emptyMap())); delay(800) }
             else Log.i("EdexLink", "unpair: laptop not reachable, it keeps the pairing until removed there")
         }
-        if (peer?.relay != null && peer.relayRegistered) runCatching { relay.unregister(peer.relay, peer.pairId) }
+        val relayUrl = Link.safeRelay(peer?.relay)
+        if (peer != null && relayUrl != null && peer.relayRegistered) runCatching { relay.unregister(relayUrl, peer.pairId) }
         // Forget the peer before closing: a closed link wakes the dial loop, which must find nothing to dial
         // (it otherwise redials the laptop with the identity that's about to be deleted).
         store.clear()
@@ -519,7 +520,8 @@ internal data class LinkCandidate(val link: String, val host: String, val port: 
 
 /**
  * LAN candidates (mDNS hits, then the laptop's link.candidates, then non-tailnet QR hosts), tailnet candidates
- * (link.candidates, then tailnet QR hosts) and the relay URL (link.candidates, else the QR code's).
+ * (link.candidates, then tailnet QR hosts) and the relay URL (link.candidates, else the QR code's; only wss://,
+ * and if a relay was named but none is wss://, the built-in relay).
  */
 internal fun linkCandidates(
     candidatesJson: String?, qrHostList: String, qrPort: Int, qrRelay: String?, mdns: List<Pair<String, Int>>,
@@ -535,7 +537,8 @@ internal fun linkCandidates(
     val lan = mdns.map { LinkCandidate("lan", it.first, it.second) } + list("lan") +
         qrHosts.filterNot(isTailnet).map { LinkCandidate("lan", it, qrPort) }
     val tail = list("tailnet") + qrHosts.filter(isTailnet).map { LinkCandidate("tailnet", it, qrPort) }
-    val relayUrl = (c?.get("relay") as? JsonObject)?.get("url")?.jsonPrimitive?.content ?: qrRelay
+    val named = (c?.get("relay") as? JsonObject)?.get("url")?.jsonPrimitive?.content
+    val relayUrl = Link.safeRelay(named) ?: Link.safeRelay(qrRelay) ?: Link.RELAY_URL.takeIf { named != null || qrRelay != null }
     return Triple(lan.distinct(), tail.distinct(), relayUrl)
 }
 
