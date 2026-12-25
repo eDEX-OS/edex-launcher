@@ -66,9 +66,10 @@ class AetherisActivity : BaseActivity() {
         super.onCreate(savedInstanceState)
         val store = AetherisStore.get(this)
         val client = AetherisClient.get(store)
-        // The chat action (widget, notifications, old search action) goes to the app or the chat sheet.
-        if (intent?.action == AetherisRuntime.ACTION_CHAT && store.paired.value) {
-            val q = intent.getStringExtra(AetherisRuntime.EXTRA_QUERY)
+        // The chat action (our own "Ask Aetheris" search action) goes to the app or the chat sheet. This
+        // activity isn't exported, so only our process can send it; the public pair-link alias never routes it.
+        if (intent?.action == AetherisRuntime.ACTION_CHAT && !viaPairLink(intent) && store.paired.value) {
+            val q = intent.getStringExtra(AetherisRuntime.EXTRA_QUERY)?.take(MAX_QUERY)?.takeIf { it.isNotBlank() }
             if (q != null) {
                 startActivity(Intent(this, AetherisChatActivity::class.java).putExtra(AetherisRuntime.EXTRA_QUERY, q))
             } else {
@@ -107,6 +108,13 @@ class AetherisActivity : BaseActivity() {
         super.onNewIntent(intent)
         setIntent(intent)
         intentState.value = intent
+    }
+
+    companion object {
+        private const val MAX_QUERY = 4000
+
+        /** True when launched through the exported `aetheris://pair` alias (anyone can send those). */
+        private fun viaPairLink(intent: Intent) = intent.component?.className?.endsWith(".AetherisPairLink") == true
     }
 }
 
