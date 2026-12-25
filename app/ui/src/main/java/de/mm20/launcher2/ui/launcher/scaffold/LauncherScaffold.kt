@@ -1108,6 +1108,15 @@ internal fun LauncherScaffold(
                 dev.nullsect0r.edex.wallpaper.EdexParallax.update(wallpaperManager, view, it.x / widthPx, it.y / heightPx)
             }
         }
+        // eDEX: a page with its own background (drawer, search) covers the home screen: freeze the live background.
+        LaunchedEffect(state) {
+            androidx.compose.runtime.snapshotFlow {
+                state.isSettledOnSecondaryPage && state.currentComponent?.drawBackground == true
+            }.collect { dev.nullsect0r.edex.wallpaper.EdexParallax.setCovered(it) }
+        }
+        androidx.compose.runtime.DisposableEffect(Unit) {
+            onDispose { dev.nullsect0r.edex.wallpaper.EdexParallax.setCovered(false) }
+        }
 
         LaunchedEffect(state.isAtTop, state.isAtBottom) {
             if (state.currentProgress > 0f && state.currentProgress < 1f) {

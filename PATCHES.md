@@ -16,7 +16,7 @@ All new code lives in `edex/*` modules. Every touched upstream file is listed he
 | `app/ui/.../launcher/SharedLauncherActivity.kt` | `ensureInitialized()` on create; `EdexChromeOverlay()` above scaffold | M1 first-run look + chrome (new: `ui/edex/*`) |
 | `app/ui/.../settings/appearance/AppearanceSettingsScreen.kt` | Look preference at top (1 line) | M1 looks UI (new: `ui/edex/EdexLookPreference.kt`, `res/values/edex_strings.xml`) |
 | `settings.gradle.kts`, `app/ui/build.gradle.kts` | include/depend on `:edex:wallpaper` | M2 live backgrounds module |
-| `app/ui/.../launcher/scaffold/LauncherScaffold.kt` | `LaunchedEffect` feeding scaffold drag offset to `EdexParallax` (wallpaper offsets) | M2 gesture parallax |
+| `app/ui/.../launcher/scaffold/LauncherScaffold.kt` | `LaunchedEffect` feeding scaffold drag offset to `EdexParallax` (wallpaper offsets); `EdexParallax.setCovered` while a page with its own background (drawer, search) is settled | M2 gesture parallax; wallpaper perf |
 | `docs/docs/user-guide/customization/themed-icons.md` | dropped the named icon-pack examples | product rule: general icon-pack support only, no specific pack named |
 | `services/icons/.../loaders/GrayscaleMapIconPackInstaller.kt` | removed the pack-name comment after a supported package id (the id itself stays so themed icons keep working) | product rule: no specific pack named |
 | `docs/.vitepress/config.mts` | `srcExclude: ['RELEASING.md']` | maintainer release notes (new: `docs/RELEASING.md`, `scripts/edex-release*.sh`) stay off the docs site |
