@@ -34,6 +34,7 @@ All new code lives in `edex/*` modules. Every touched upstream file is listed he
 | `app/ui/.../settings/SettingsActivity.kt` | `LinkSettingsRoute` entry + `edex_link` start route | eDEX Link settings page |
 | `app/ui/.../settings/integrations/IntegrationsSettingsScreen.kt` | eDEX Link entry (1 line) | eDEX Link |
 | `app/app/src/default/AndroidManifest.xml` (new) | SMS permissions, GitHub (default) flavour only | eDEX Link SMS-database fallback |
+| `app/app/src/default/AndroidManifest.xml` (0.3.0) | `REQUEST_IGNORE_BATTERY_OPTIMIZATIONS`, GitHub (default) flavour only | eDEX Link asks for the battery exemption directly; Play keeps the general settings list |
 | `app/app/build.gradle.kts` (0.1.5) | `defaultImplementation` okhttp for the updater | GitHub-build self-updater (new: `app/app/src/default/java/dev/nullsect0r/edex/update/Updater.kt`, provider + receiver in `src/default/AndroidManifest.xml`) |
 | `app/ui/.../settings/about/AboutSettingsScreen.kt` | Updates section (1 line, shows only when a controller exists) | 0.1.5 updater |
 | `app/ui/.../settings/SettingsActivity.kt` | `edex_about` start route | update notification |

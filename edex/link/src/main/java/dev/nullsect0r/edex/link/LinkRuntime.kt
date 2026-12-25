@@ -8,6 +8,11 @@ import dev.nullsect0r.edex.link.net.LinkManager
 import dev.nullsect0r.edex.link.net.LinkState
 import dev.nullsect0r.edex.link.net.LinkStore
 import dev.nullsect0r.edex.link.proto.Envelope
+import kotlinx.coroutines.CoroutineExceptionHandler
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 
@@ -31,6 +36,8 @@ object LinkRuntime {
             features = { f.announced() },
             onReset = { f.onReset(); status?.resend() },
             onLinks = { f.onLinksChanged(manager?.session?.active != null) },
+            transferActive = { f.files.busy() },
+            onRevoked = { scope.launch { unpair(app, notifyLaptop = false) } },
         )
         f = dev.nullsect0r.edex.link.features.LinkFeatures(app, m.session)
         features = f
@@ -54,8 +61,39 @@ object LinkRuntime {
         manager?.stop(); manager = null
     }
 
-    suspend fun unpair(context: Context) {
-        manager?.forget() ?: run { LinkStore.get(context).clear() }
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO + CoroutineExceptionHandler { _, e -> Log.w("EdexLink", "unpair", e) })
+
+    /**
+     * Full unpair, from the settings page or when the laptop revokes (pair.revoke, [notifyLaptop] false):
+     * tells the laptop, drops the relay registration, the BT bond, the CDM association and the device key,
+     * and stops the service. The next pairing starts from a new identity.
+     */
+    suspend fun unpair(context: Context, notifyLaptop: Boolean = true) {
+        val app = context.applicationContext
+        val m = manager
+        if (m != null) m.forget(notifyLaptop)
+        else {
+            val store = LinkStore.get(app)
+            store.peer.value?.candidates?.let { c -> Regex("\"addr\":\"([^\"]+)\"").find(c)?.groupValues?.get(1) }
+                ?.let { runCatching { dev.nullsect0r.edex.link.net.BtLink.unbond(app, it) } }
+            store.clear()
+            dev.nullsect0r.edex.link.net.RelayCheckWorker.cancel(app)
+        }
+        runCatching { LinkCompanion.disassociateAll(app) }
+        runCatching { dev.nullsect0r.edex.link.net.DeviceIdentity.get(app).reset() }
+        runCatching { LinkService.stop(app) }
+        Log.i("EdexLink", "unpaired (${if (notifyLaptop) "here" else "revoked by the laptop"})")
+    }
+
+    /** From the 15-minute worker. False when the link isn't running. */
+    fun requestRelayCheck(trigger: dev.nullsect0r.edex.link.net.RelayPolicy.Trigger): Boolean =
+        manager?.let { it.requestRelayCheck(trigger); true } ?: false
+
+    /** CompanionDeviceManager presence of the associated laptop. */
+    fun onCompanionPresence(context: Context, present: Boolean) {
+        val m = manager
+        if (present) { if (m != null) m.onCompanionSeen() else LinkService.startIfPaired(context) }
+        else m?.onCompanionGone()
     }
 
 

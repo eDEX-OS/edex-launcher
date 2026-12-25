@@ -1,46 +1,127 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
-// Wi-Fi Direct for bulk transfers (PROTOCOL §6.4): join the laptop's P2P group from link.p2p.offer, then the
-// laptop's address arrives in link.candidates and the phone dials it as link "p2p".
+// The Android radio behind P2pController (PROTOCOL §6.4): joins the laptop's Wi-Fi Direct group with the
+// credentials from link.p2p.offer (WifiP2pConfig.Builder, Android 10+, no user prompt) and raises the phone's
+// LocalOnlyHotspot as the fallback.
 package dev.nullsect0r.edex.link.net
 
+import android.Manifest
 import android.annotation.SuppressLint
 import android.content.Context
+import android.content.pm.PackageManager
+import android.net.wifi.WifiManager
 import android.net.wifi.p2p.WifiP2pConfig
+import android.net.wifi.p2p.WifiP2pInfo
 import android.net.wifi.p2p.WifiP2pManager
 import android.os.Build
+import android.os.Handler
 import android.os.Looper
+import android.util.Log
+import androidx.core.content.ContextCompat
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.suspendCancellableCoroutine
-import kotlinx.serialization.json.JsonObject
-import kotlinx.serialization.json.intOrNull
-import kotlinx.serialization.json.jsonPrimitive
+import kotlinx.coroutines.withTimeoutOrNull
 import kotlin.coroutines.resume
 
-object P2pLink {
-    /** Joins the group described by a `link.p2p.offer` body (mode p2p). Returns null on success, else the error. */
+class AndroidP2pRadio(context: Context) : P2pRadio {
+    private val context = context.applicationContext
+    private val p2p: WifiP2pManager? = context.getSystemService(WifiP2pManager::class.java)
+    private val channel: WifiP2pManager.Channel? by lazy { p2p?.initialize(this.context, Looper.getMainLooper(), null) }
+    @Volatile private var reservation: WifiManager.LocalOnlyHotspotReservation? = null
+
+    private fun nearbyWifiGranted() = Build.VERSION.SDK_INT < 33 ||
+        ContextCompat.checkSelfPermission(context, Manifest.permission.NEARBY_WIFI_DEVICES) == PackageManager.PERMISSION_GRANTED
+
     @SuppressLint("MissingPermission")
-    suspend fun join(context: Context, offer: JsonObject): String? {
+    override suspend fun joinGroup(ssid: String, passphrase: String, freqMhz: Int?): String? {
         if (Build.VERSION.SDK_INT < 29) return "Wi-Fi Direct joining needs Android 10"
-        val ssid = offer["ssid"]?.jsonPrimitive?.content ?: return "no ssid"
-        val pass = offer["passphrase"]?.jsonPrimitive?.content ?: return "no passphrase"
-        val mgr = context.getSystemService(WifiP2pManager::class.java) ?: return "no Wi-Fi Direct"
-        val channel = mgr.initialize(context, Looper.getMainLooper(), null)
-        val config = WifiP2pConfig.Builder().setNetworkName(ssid).setPassphrase(pass).apply {
-            offer["freq"]?.jsonPrimitive?.intOrNull?.let { setGroupOperatingFrequency(it) }
+        if (!nearbyWifiGranted()) return "Nearby Wi-Fi permission missing"
+        val mgr = p2p ?: return "no Wi-Fi Direct"
+        val ch = channel ?: return "no Wi-Fi Direct"
+        val config = WifiP2pConfig.Builder().setNetworkName(ssid).setPassphrase(passphrase).apply {
+            freqMhz?.takeIf { it > 0 }?.let { runCatching { setGroupOperatingFrequency(it) } }
         }.build()
-        return suspendCancellableCoroutine { cont ->
+        val err = suspendCancellableCoroutine<String?> { cont ->
             try {
-                mgr.connect(channel, config, object : WifiP2pManager.ActionListener {
+                mgr.connect(ch, config, object : WifiP2pManager.ActionListener {
                     override fun onSuccess() { if (cont.isActive) cont.resume(null) }
                     override fun onFailure(reason: Int) { if (cont.isActive) cont.resume("Wi-Fi Direct failed ($reason)") }
                 })
-            } catch (e: SecurityException) { if (cont.isActive) cont.resume("Nearby Wi-Fi permission missing") }
+            } catch (e: Exception) { if (cont.isActive) cont.resume(e.message ?: "Wi-Fi Direct failed") }
         }
+        if (err != null) return err
+        // connect() only means "request accepted": wait until the group is formed (we're a client in it).
+        val deadline = System.currentTimeMillis() + 20_000
+        var formed = false
+        while (System.currentTimeMillis() < deadline) {
+            if (connectionInfo(mgr, ch)?.groupFormed == true) { formed = true; break }
+            delay(500)
+        }
+        if (!formed) { leaveGroup(); return "Wi-Fi Direct group didn't form" }
+        return null
     }
 
     @SuppressLint("MissingPermission")
+    private suspend fun connectionInfo(mgr: WifiP2pManager, ch: WifiP2pManager.Channel): WifiP2pInfo? =
+        suspendCancellableCoroutine { cont ->
+            try { mgr.requestConnectionInfo(ch) { info -> if (cont.isActive) cont.resume(info) } }
+            catch (e: Exception) { if (cont.isActive) cont.resume(null) }
+        }
+
+    @SuppressLint("MissingPermission")
+    override fun leaveGroup() {
+        val mgr = p2p ?: return
+        val ch = channel ?: return
+        runCatching { mgr.removeGroup(ch, null) }
+    }
+
+    @SuppressLint("MissingPermission")
+    override suspend fun startHotspot(): HotspotResult {
+        if (!nearbyWifiGranted()) return HotspotResult(error = "Nearby Wi-Fi permission missing")
+        val wifi = context.getSystemService(WifiManager::class.java) ?: return HotspotResult(error = "no Wi-Fi")
+        reservation?.let { return creds(it) }
+        val r = withTimeoutOrNull(15_000) {
+            suspendCancellableCoroutine<Any> { cont ->
+                try {
+                    wifi.startLocalOnlyHotspot(object : WifiManager.LocalOnlyHotspotCallback() {
+                        override fun onStarted(res: WifiManager.LocalOnlyHotspotReservation) {
+                            if (cont.isActive) cont.resume(res) else res.close()
+                        }
+                        override fun onStopped() { reservation = null }
+                        override fun onFailed(reason: Int) { if (cont.isActive) cont.resume("hotspot failed ($reason)") }
+                    }, Handler(Looper.getMainLooper()))
+                } catch (e: Exception) {
+                    // SecurityException (permission / location off before Android 13), IllegalStateException (already on).
+                    if (cont.isActive) cont.resume(e.message ?: e.javaClass.simpleName)
+                }
+            }
+        } ?: return HotspotResult(error = "hotspot timed out")
+        if (r !is WifiManager.LocalOnlyHotspotReservation) return HotspotResult(error = r.toString())
+        reservation = r
+        return creds(r)
+    }
+
+    @Suppress("DEPRECATION")
+    private fun creds(r: WifiManager.LocalOnlyHotspotReservation): HotspotResult = runCatching {
+        if (Build.VERSION.SDK_INT >= 30) {
+            val c = r.softApConfiguration
+            HotspotResult(c.ssid?.trim('"'), c.passphrase)
+        } else {
+            val c = r.wifiConfiguration
+            HotspotResult(c?.SSID?.trim('"'), c?.preSharedKey?.trim('"'))
+        }
+    }.getOrElse { HotspotResult(error = it.message ?: "hotspot") }.let {
+        if (it.error == null && (it.ssid == null || it.passphrase == null)) HotspotResult(error = "hotspot has no credentials") else it
+    }
+
+    override fun stopHotspot() {
+        reservation?.let { runCatching { it.close() }.onFailure { e -> Log.d("EdexLink", "hotspot close", e) } }
+        reservation = null
+    }
+}
+
+object P2pLink {
+    /** Leaves any group / hotspot this app holds (unpair). */
     fun leave(context: Context) {
-        val mgr = context.getSystemService(WifiP2pManager::class.java) ?: return
-        val channel = mgr.initialize(context, Looper.getMainLooper(), null)
-        runCatching { mgr.removeGroup(channel, null) }
+        AndroidP2pRadio(context).leaveGroup()
     }
 }

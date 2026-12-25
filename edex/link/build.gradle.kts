@@ -28,6 +28,7 @@ dependencies {
     implementation(libs.bundles.kotlin)
     implementation(libs.androidx.core)
     implementation(libs.androidx.appcompat)
+    implementation(libs.androidx.work)
     // FOSS QR scanning (ZXing, Apache-2.0), no Google Play services.
     api("com.journeyapps:zxing-android-embedded:4.3.0")
     implementation("com.squareup.okhttp3:okhttp:5.5.1")

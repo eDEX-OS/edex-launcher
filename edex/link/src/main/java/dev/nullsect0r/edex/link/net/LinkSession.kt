@@ -36,6 +36,10 @@ class LinkSession(
     private val features: () -> List<String> = { Link.PHONE_FEATURES },
     /** Called after a session.reset (features re-send their state). */
     private val onReset: () -> Unit = {},
+    /** A feature message or file chunk moved (the keepalive policy re-evaluates). */
+    private val onActivity: () -> Unit = {},
+    /** True while a transfer wants the relay kept even after link.use moved away from it. */
+    private val keepRelay: () -> Boolean = { false },
 ) {
     private val links = ConcurrentHashMap<String, LinkConnection>()
     @Volatile var active: LinkConnection? = null; private set
@@ -48,7 +52,27 @@ class LinkSession(
     }
     private var ackTask: ScheduledFuture<*>? = null
     private val lock = Any()
-    @Volatile var keepaliveS = 25L
+    @Volatile var keepaliveS = KeepalivePolicy.ACTIVE_S; private set
+    @Volatile private var prevKeepaliveS = KeepalivePolicy.ACTIVE_S
+    @Volatile private var keepaliveChangedAt = 0L
+    /** When a reliable feature message last went out or came in. */
+    @Volatile var lastFeatureMs = 0L; private set
+    /** When file chunks last moved (either direction, any link). */
+    @Volatile var lastBulkMs = 0L; private set
+    @Volatile var bulkMaxBtBytes = BulkPlanner.DEFAULT_BULK_MAX_BT_BYTES
+
+    private fun policy() = buildJsonObject { put("keepalive_s", JsonPrimitive(keepaliveS)); put("bulk_max_bt_bytes", JsonPrimitive(bulkMaxBtBytes)) }
+
+    /** Changes the keepalive interval and tells the laptop on every link (§5.4 v1.2). Returns true if it changed. */
+    fun setKeepalive(seconds: Long): Boolean {
+        if (seconds == keepaliveS) return false
+        prevKeepaliveS = keepaliveS
+        keepaliveChangedAt = System.currentTimeMillis()
+        keepaliveS = seconds
+        Log.d("EdexLink", "keepalive ${prevKeepaliveS}s -> ${seconds}s")
+        for (c in links.values) if (!c.isClosed) sendControl("link.policy", policy(), c)
+        return true
+    }
 
     val linkTypes: List<String> get() = links.keys.toList()
 
@@ -88,7 +112,7 @@ class LinkSession(
             store.acked(peerLastRx)
             replay(peerLastRx)
         }
-        sendControl("link.policy", buildJsonObject { put("keepalive_s", JsonPrimitive(keepaliveS)); put("bulk_max_bt_bytes", JsonPrimitive(26214400)) }, conn)
+        sendControl("link.policy", policy(), conn)
         onLinksChanged()
     }
 
@@ -105,7 +129,7 @@ class LinkSession(
     }
 
     private fun onFrame(conn: LinkConnection, frame: Frame) {
-        if (frame is Frame.Binary) { runCatching { onBinary(frame.header, frame.data, conn.link) }; return }
+        if (frame is Frame.Binary) { markBulk(); runCatching { onBinary(frame.header, frame.data, conn.link) }; return }
         val env = (frame as? Frame.Json)?.envelope ?: return
         env.ack?.let { store.acked(it) }
         if (env.reliable) {
@@ -130,14 +154,15 @@ class LinkSession(
                     active = new
                     if (old !== new) replay(0) // resend what's still unacked on the new link (the laptop dedupes by seq)
                     onLinksChanged()
-                    // Make-before-break: the previous active link stays as standby unless it's the relay.
-                    if (old != null && old !== new && old.link == "relay") old.close()
+                    // Make-before-break: the previous active link stays as standby unless it's the relay
+                    // (the relay is held only while it's useful; a big transfer may still want it).
+                    if (old != null && old !== new && old.link == "relay" && !keepRelay()) old.close()
                 }
             }
-            "link.candidates" -> { mergeCandidates(env.b); onLinksChanged() }
-            "link.p2p.offer" -> onControl(conn, env)
+            "link.candidates" -> { mergeCandidates(env.b); onLinksChanged(); onControl(conn, env) }
+            "link.p2p.offer", "link.p2p.request", "link.p2p.close", "link.p2p.result" -> onControl(conn, env)
             "error" -> Log.w("EdexLink", "peer error: ${env.b}")
-            else -> {} // pong, ack, link.p2p.*: nothing to do yet
+            else -> {} // pong, ack: nothing to do
         }
     }
 
@@ -148,8 +173,17 @@ class LinkSession(
         store.setCandidates(merged.toString())
     }
 
+    private fun markFeature() { lastFeatureMs = System.currentTimeMillis(); runCatching { onActivity() } }
+    private fun markBulk() {
+        val now = System.currentTimeMillis()
+        val idle = now - lastBulkMs > 5_000
+        lastBulkMs = now
+        if (idle) runCatching { onActivity() } // only on the first chunk after a pause, not per chunk
+    }
+
     private fun handleReliable(env: Envelope) {
         if (env.t == "pair.revoke") { onUnpaired(); return }
+        markFeature()
         runCatching { onMessage(env) }.onFailure { Log.w("EdexLink", "handler ${env.t}", it) }
     }
 
@@ -168,6 +202,7 @@ class LinkSession(
 
     /** Reliable feature message: stored, sent on the active link now or replayed later. Never blocks the caller. */
     fun send(t: String, b: JsonObject) {
+        markFeature()
         writer.execute {
             val seq = runCatching { store.enqueue(t, b.toString()) }.getOrElse { return@execute }
             synchronized(lock) { ackTask?.cancel(false) }
@@ -180,7 +215,7 @@ class LinkSession(
     fun keepalive() {
         val now = System.currentTimeMillis()
         for (c in links.values) {
-            if (now - c.lastReceived > (keepaliveS * 2 + 5) * 1000) { c.close(); continue }
+            if (now - c.lastReceived > KeepalivePolicy.deadAfterMs(keepaliveS, prevKeepaliveS, keepaliveChangedAt, now)) { c.close(); continue }
             sendControl("ping", buildJsonObject { put("n", JsonPrimitive(++pingN and 0xFFFFFFFFL)) }, c)
         }
     }
@@ -191,19 +226,25 @@ class LinkSession(
     fun peerSupports(feature: String): Boolean =
         (active?.peerHello?.get("features") as? JsonArray)?.any { it.jsonPrimitive.content == feature } == true
 
-    private val bulkOrder = listOf("p2p", "lan", "tailnet", "relay", "bt")
+    /** Authenticated links that are still open. */
+    fun openLinks(): List<String> = links.filterValues { !it.isClosed }.keys.toList()
 
-    /** The link a bulk chunk should take: the fastest authenticated one. */
-    fun bulkLink(): LinkConnection? = bulkOrder.firstNotNullOfOrNull { l -> links[l]?.takeIf { !it.isClosed } }
+    /** The link a bulk chunk should take: the fastest authenticated one (p2p > lan > tailnet > relay > bt). */
+    fun bulkLink(): LinkConnection? = BulkPlanner.fastest(openLinks())?.let { links[it] }
+
+    /** Set by the manager: brings up a link faster than Bluetooth for a big file (hotspot, then the relay). */
+    @Volatile var fastLinkRaiser: (suspend (tryP2p: Boolean, tryRelay: Boolean) -> Unit)? = null
 
     /** Sends a binary chunk frame on [on] (default: the fastest link). */
     fun sendBinary(header: JsonObject, data: ByteArray, on: LinkConnection? = bulkLink()): Boolean {
         val c = on ?: return false
         return runCatching { c.sendBytes(dev.nullsect0r.edex.link.proto.FrameCodec.encodeBinary(header, data)) }
-            .onFailure { c.close() }.isSuccess
+            .onFailure { c.close() }.onSuccess { markBulk() }.isSuccess
     }
 
     fun closeLink(link: String) { links[link]?.close() }
+
+    fun link(name: String): LinkConnection? = links[name]?.takeIf { !it.isClosed }
 
     fun closeAll() { links.values.forEach { it.close() }; links.clear(); active = null }
 }

@@ -23,6 +23,11 @@ import dev.nullsect0r.edex.link.proto.Link
 object BlePresence {
     private val SERVICE = ParcelUuid.fromString(Link.BLE_SERVICE_UUID)
     @Volatile var lastSeen = 0L; private set
+    /** CompanionDeviceManager presence feeds the same signal as a BLE sighting. */
+    fun markSeen() { lastSeen = System.currentTimeMillis() }
+    /** The laptop left range (CDM): count it as not seen for 10 min, so the BT standby is dropped. */
+    fun markLost() { if (lastSeen > 0) lastSeen = 1 }
+
     /** Called on a verified sighting (the manager wakes and dials BT/LAN). */
     @Volatile var onSeen: (() -> Unit)? = null
 

@@ -2,7 +2,9 @@
 // Test tool, not shipped. Make laptop.p12 with keytool (EC secp256r1, alias laptop, storepass changeit), then:
 //   java [-Ddrop=20000] FakeLaptop.java   (prints the pairing URI; the emulator reaches it at 10.0.2.2)
 //   Commands, one per line, appended to ./cmd: clip <text> | ring true/false | dismiss <key> |
-//   action <key> <id> [text] | media | file <path> | dropat <bytes> | drop
+//   action <key> <id> [text] | media | file <path> | dropat <bytes> | drop |
+//   p2preq (link.p2p.request hotspot) | p2poffer <host> (link.p2p.offer p2p) | p2pclose | p2pcand <host> (candidates
+//   with a p2p list) | revoke (pair.revoke). Prints POLICY lines for every link.policy (v1.2 adaptive keepalive).
 // Minimal eDEX Link v1 laptop for testing the phone side (TLS server, pairing, hello, acks, link.use).
 import javax.net.ssl.*;
 import java.io.*;
@@ -93,6 +95,11 @@ public class FakeLaptop {
                         }
                         case "dropat": dropAt = Long.parseLong(a[1]); break;
                         case "drop": if (activeSock != null) activeSock.close(); break;
+                        case "p2preq": send(activeOut, "{\"t\":\"link.p2p.request\",\"b\":{\"mode\":\"hotspot\"}}"); break;
+                        case "p2poffer": send(activeOut, "{\"t\":\"link.p2p.offer\",\"b\":{\"mode\":\"p2p\",\"ssid\":\"DIRECT-fk-eDEX\",\"passphrase\":\"fakepass123\",\"freq\":2437,\"host\":\"" + a[1] + "\",\"port\":47820}}"); break;
+                        case "p2pclose": send(activeOut, "{\"t\":\"link.p2p.close\",\"b\":{}}"); break;
+                        case "p2pcand": send(activeOut, "{\"t\":\"link.candidates\",\"b\":{\"lan\":[{\"host\":\"10.0.2.2\",\"port\":47820}],\"p2p\":[{\"host\":\"" + a[1] + "\",\"port\":47820}]}}"); break;
+                        case "revoke": reliable("pair.revoke", "{}"); break;
                     }
                 }
             } catch (Exception e) { System.out.println("cmd error: " + e); }
@@ -178,6 +185,10 @@ public class FakeLaptop {
                         break;
                     }
                     case "ping": send(out, "{\"t\":\"pong\",\"b\":{\"n\":" + field(json, "n") + "}}"); break;
+                    case "link.policy": System.out.println("POLICY " + new java.util.Date() + " keepalive_s=" + field(json, "keepalive_s") + " bulk_max_bt_bytes=" + field(json, "bulk_max_bt_bytes")); break;
+                    case "link.p2p.offer": System.out.println("PHONE P2P OFFER mode=" + field(json, "mode") + " ssid=" + field(json, "ssid") + " pass=" + field(json, "passphrase")); break;
+                    case "link.p2p.result": System.out.println("PHONE P2P RESULT ok=" + field(json, "ok") + " error=" + field(json, "error")); break;
+                    case "link.p2p.close": System.out.println("PHONE P2P CLOSE"); break;
                     case "file.offer": {
                         String id = field(json, "xfer_id"); offers.put(id, new String[]{field(json, "name"), field(json, "size"), field(json, "sha256")});
                         long have = new File("recv-" + id).length(); received.put(id, have);
