@@ -29,4 +29,5 @@ dependencies {
     implementation(libs.androidx.core)
     implementation(libs.bundles.ktor)
     implementation(libs.androidx.securitycrypto)
+    testImplementation(libs.bundles.tests)
 }

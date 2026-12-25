@@ -333,8 +333,6 @@ class LinkManager(
         nsd = null
     }
 
-    private data class Candidate(val link: String, val host: String, val port: Int)
-
     private fun btAddress(peer: Peer): Pair<String, Int>? {
         val c = peer.candidates?.let { runCatching { Link.json.parseToJsonElement(it).jsonObject }.getOrNull() } ?: return null
         val bt = c["bt"] as? JsonObject ?: return null
@@ -342,30 +340,8 @@ class LinkManager(
         return addr to (bt["psm"]?.jsonPrimitive?.intOrNull ?: 0)
     }
 
-    private fun candidates(peer: Peer): Triple<List<Candidate>, List<Candidate>, String?> {
-        val c = peer.candidates?.let { runCatching { Link.json.parseToJsonElement(it).jsonObject }.getOrNull() }
-        fun list(key: String) = (c?.get(key) as? kotlinx.serialization.json.JsonArray)?.mapNotNull {
-            val o = it as? JsonObject ?: return@mapNotNull null
-            val h = o["host"]?.jsonPrimitive?.content ?: return@mapNotNull null
-            Candidate(key, h, o["port"]?.jsonPrimitive?.intOrNull ?: Link.PORT)
-        } ?: emptyList()
-        val qrHosts = peer.hosts.split(',').filter { it.isNotBlank() }
-        val isTailnet = ::isTailnetHost
-        val lan = mdnsHosts.value.map { Candidate("lan", it.first, it.second) } + list("lan") +
-            qrHosts.filterNot(isTailnet).map { Candidate("lan", it, peer.port) }
-        val tail = list("tailnet") + qrHosts.filter(isTailnet).map { Candidate("tailnet", it, peer.port) }
-        val relayUrl = (c?.get("relay") as? JsonObject)?.get("url")?.jsonPrimitive?.content ?: peer.relay
-        return Triple(lan.distinct(), tail.distinct(), relayUrl)
-    }
-
-    /** Tailscale addresses: 100.64.0.0/10, fd7a:115c:a1e0::/48, MagicDNS *.ts.net. */
-    private fun isTailnetHost(h: String): Boolean {
-        val l = h.lowercase().trim('[', ']')
-        if (l.endsWith(".ts.net") || l.startsWith("fd7a:115c:a1e0:")) return true
-        val p = l.split('.'); if (p.size != 4) return false
-        val a = p[0].toIntOrNull(); val b = p[1].toIntOrNull()
-        return a == 100 && b != null && b in 64..127
-    }
+    private fun candidates(peer: Peer): Triple<List<LinkCandidate>, List<LinkCandidate>, String?> =
+        linkCandidates(peer.candidates, peer.hosts, peer.port, peer.relay, mdnsHosts.value)
 
     private fun vpnUp(): Boolean {
         val cm = context.getSystemService(ConnectivityManager::class.java)
@@ -466,7 +442,7 @@ class LinkManager(
         }.getOrDefault(false)
     }
 
-    private fun tryTcp(tls: LinkTls, list: List<Candidate>): Boolean {
+    private fun tryTcp(tls: LinkTls, list: List<LinkCandidate>): Boolean {
         for (c in list) {
             _state.value = LinkState.Connecting(c.link)
             val net = if (c.link == "lan") localNet else null
@@ -490,4 +466,37 @@ class LinkManager(
         store.clear()
         publish()
     }
+}
+
+internal data class LinkCandidate(val link: String, val host: String, val port: Int)
+
+/**
+ * LAN candidates (mDNS hits, then the laptop's link.candidates, then non-tailnet QR hosts), tailnet candidates
+ * (link.candidates, then tailnet QR hosts) and the relay URL (link.candidates, else the QR code's).
+ */
+internal fun linkCandidates(
+    candidatesJson: String?, qrHostList: String, qrPort: Int, qrRelay: String?, mdns: List<Pair<String, Int>>,
+): Triple<List<LinkCandidate>, List<LinkCandidate>, String?> {
+    val c = candidatesJson?.let { runCatching { Link.json.parseToJsonElement(it).jsonObject }.getOrNull() }
+    fun list(key: String) = (c?.get(key) as? kotlinx.serialization.json.JsonArray)?.mapNotNull {
+        val o = it as? JsonObject ?: return@mapNotNull null
+        val h = o["host"]?.jsonPrimitive?.content ?: return@mapNotNull null
+        LinkCandidate(key, h, o["port"]?.jsonPrimitive?.intOrNull ?: Link.PORT)
+    } ?: emptyList()
+    val qrHosts = qrHostList.split(',').filter { it.isNotBlank() }
+    val isTailnet = ::isTailnetHost
+    val lan = mdns.map { LinkCandidate("lan", it.first, it.second) } + list("lan") +
+        qrHosts.filterNot(isTailnet).map { LinkCandidate("lan", it, qrPort) }
+    val tail = list("tailnet") + qrHosts.filter(isTailnet).map { LinkCandidate("tailnet", it, qrPort) }
+    val relayUrl = (c?.get("relay") as? JsonObject)?.get("url")?.jsonPrimitive?.content ?: qrRelay
+    return Triple(lan.distinct(), tail.distinct(), relayUrl)
+}
+
+/** Tailscale addresses: 100.64.0.0/10, fd7a:115c:a1e0::/48, MagicDNS *.ts.net. */
+internal fun isTailnetHost(h: String): Boolean {
+    val l = h.lowercase().trim('[', ']')
+    if (l.endsWith(".ts.net") || l.startsWith("fd7a:115c:a1e0:")) return true
+    val p = l.split('.'); if (p.size != 4) return false
+    val a = p[0].toIntOrNull(); val b = p[1].toIntOrNull()
+    return a == 100 && b != null && b in 64..127
 }
