@@ -37,6 +37,9 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.graphics.toArgb
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.lifecycle.repeatOnLifecycle
 import de.mm20.launcher2.preferences.edex.EdexChrome
 import dev.nullsect0r.edex.wallpaper.EdexWallpaperPrefs
 import de.mm20.launcher2.preferences.edex.EdexLookSettings
@@ -115,11 +118,15 @@ fun BoxScope.EdexChromeOverlay() {
 
     if (chrome.hud) {
         val context = LocalContext.current
+        val lifecycleOwner = LocalLifecycleOwner.current
         var line by remember { mutableStateOf(hudLine(context)) }
-        LaunchedEffect(Unit) {
-            while (true) {
-                delay(5000)
-                line = hudLine(context)
+        // Poll only while the launcher is resumed: no binder calls every 5 s with another app in front.
+        LaunchedEffect(lifecycleOwner) {
+            lifecycleOwner.lifecycle.repeatOnLifecycle(Lifecycle.State.RESUMED) {
+                while (true) {
+                    line = hudLine(context)
+                    delay(5000)
+                }
             }
         }
         Box(
