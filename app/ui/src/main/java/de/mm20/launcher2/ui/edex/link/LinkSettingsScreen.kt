@@ -22,6 +22,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
@@ -135,6 +136,8 @@ fun LinkSettingsScreen() {
     var pendingSpecial by remember { mutableStateOf<Step?>(null) }
 
     fun say(text: String?, action: Pair<String, () -> Unit>? = null) { message = text; messageAction = action }
+    // The pairing was reset behind the user's back (link key lost): say so once.
+    LaunchedEffect(Unit) { settings.takeResetReason()?.let { say(it) } }
 
     /** The laptop's BT address: from the QR code, else from its link.candidates. */
     fun btAddressOf(o: PairOffer?): String? = o?.bt ?: peer?.candidates?.let { c -> Regex("\"addr\":\"([^\"]+)\"").find(c)?.groupValues?.get(1) }
