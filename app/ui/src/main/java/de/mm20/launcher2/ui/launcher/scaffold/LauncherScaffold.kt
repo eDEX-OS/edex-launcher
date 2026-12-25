@@ -1108,6 +1108,12 @@ internal fun LauncherScaffold(
                 dev.nullsect0r.edex.wallpaper.EdexParallax.update(wallpaperManager, view, it.x / widthPx, it.y / heightPx)
             }
         }
+        // eDEX: how far a secondary page (search, drawer, widgets) is open, so the chrome can step aside
+        LaunchedEffect(state) {
+            androidx.compose.runtime.snapshotFlow {
+                if (config.homeComponent is SearchComponent) 1f else state.currentProgress
+            }.collect { de.mm20.launcher2.ui.edex.EdexScaffoldProgress.value = it }
+        }
 
         LaunchedEffect(state.isAtTop, state.isAtBottom) {
             if (state.currentProgress > 0f && state.currentProgress < 1f) {
