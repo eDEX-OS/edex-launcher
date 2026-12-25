@@ -89,11 +89,27 @@ class LinkSettings private constructor(context: Context) {
         _offer.value = o
     }
 
+    /**
+     * The stored pairing was dropped because this phone's link key is missing (restored backup, new phone):
+     * clear what was bound to it and keep a message for the settings page ([takeResetReason]).
+     */
+    fun onKeyLost(context: Context) {
+        setOffer(null)
+        runCatching { LinkCompanion.disassociateAll(context) }
+        context.getSharedPreferences("edex_link_sms", Context.MODE_PRIVATE).edit().clear().apply()
+        prefs.edit().putString("reset_reason", RESET_KEY_LOST).apply()
+    }
+
+    /** Why the pairing was reset behind the user's back, once (null: it wasn't). */
+    fun takeResetReason(): String? = prefs.getString("reset_reason", null)?.also { prefs.edit().remove("reset_reason").apply() }
+
     var associationId: Int
         get() = prefs.getInt("cdm_association", -1)
         set(v) = prefs.edit().putInt("cdm_association", v).apply()
 
     companion object {
+        const val RESET_KEY_LOST = "eDEX Link was reset: this phone's link key is missing (restored from a backup or moved " +
+            "to a new phone). Remove the old pairing on the laptop and pair again with a new code."
         @Volatile private var instance: LinkSettings? = null
         fun get(context: Context) = instance ?: synchronized(this) {
             instance ?: LinkSettings(context.applicationContext).also { instance = it }

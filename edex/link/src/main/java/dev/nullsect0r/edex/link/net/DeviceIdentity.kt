@@ -25,8 +25,11 @@ class DeviceIdentity private constructor(context: Context) {
         prefs.edit().putString("device_id", it).apply()
     }
 
+    /** True if the key had to be created in this process: any pairing stored before was made with another key. */
+    val createdNow: Boolean = !ks.containsAlias(ALIAS)
+
     init {
-        if (!ks.containsAlias(ALIAS)) generate()
+        if (createdNow) generate()
     }
 
     private fun generate() {

@@ -22,11 +22,11 @@ data class Peer(
     val relayRegistered: Boolean,
 )
 
-class LinkStore private constructor(context: Context) :
-    SQLiteOpenHelper(context, "edex_link.db", null, 2) {
+class LinkStore private constructor(private val context: Context) :
+    SQLiteOpenHelper(context, "edex_link.db", null, 3) {
 
     override fun onCreate(db: SQLiteDatabase) {
-        db.execSQL("CREATE TABLE peer (id INTEGER PRIMARY KEY CHECK (id = 1), fp TEXT, device_id TEXT, name TEXT, pair_id TEXT, relay TEXT, candidates TEXT, hosts TEXT, port INTEGER, relay_registered INTEGER)")
+        db.execSQL("CREATE TABLE peer (id INTEGER PRIMARY KEY CHECK (id = 1), fp TEXT, device_id TEXT, name TEXT, pair_id TEXT, relay TEXT, candidates TEXT, hosts TEXT, port INTEGER, relay_registered INTEGER, my_fp TEXT)")
         db.execSQL("CREATE TABLE state (id INTEGER PRIMARY KEY CHECK (id = 1), session TEXT, next_seq INTEGER, last_rx INTEGER)")
         db.execSQL("CREATE TABLE outbox (seq INTEGER PRIMARY KEY, type TEXT, body TEXT, ts INTEGER NOT NULL DEFAULT 0)")
     }
@@ -37,6 +37,8 @@ class LinkStore private constructor(context: Context) :
             db.execSQL("ALTER TABLE outbox ADD COLUMN ts INTEGER NOT NULL DEFAULT 0")
             db.execSQL("UPDATE outbox SET ts = ?", arrayOf(System.currentTimeMillis()))
         }
+        // v3: this phone's own key fingerprint at pairing time (a restored pairing is detected by a mismatch).
+        if (oldVersion < 3) db.execSQL("ALTER TABLE peer ADD COLUMN my_fp TEXT")
     }
 
     private val _peer = MutableStateFlow(loadPeer())
@@ -48,6 +50,7 @@ class LinkStore private constructor(context: Context) :
     }
 
     @Synchronized fun savePairing(peer: Peer, session: String) {
+        val myFp = runCatching { DeviceIdentity.get(context).fingerprint }.getOrNull()
         writableDatabase.apply {
             beginTransaction()
             try {
@@ -56,6 +59,7 @@ class LinkStore private constructor(context: Context) :
                     put("id", 1); put("fp", peer.fp); put("device_id", peer.deviceId); put("name", peer.name)
                     put("pair_id", peer.pairId); put("relay", peer.relay); put("candidates", peer.candidates)
                     put("hosts", peer.hosts); put("port", peer.port); put("relay_registered", 0)
+                    put("my_fp", myFp)
                 })
                 insert("state", null, ContentValues().apply { put("id", 1); put("session", session); put("next_seq", 1); put("last_rx", 0) })
                 setTransactionSuccessful()
@@ -132,12 +136,45 @@ class LinkStore private constructor(context: Context) :
             buildList { while (c.moveToNext()) add(Outgoing(c.getLong(0), c.getString(1), c.getString(2))) }
         }
 
+    /**
+     * A pairing restored from a backup made on another phone (or before a reinstall): the laptop knows a key
+     * that this device's KeyStore doesn't have, so every handshake fails and the link would sit "paired" and
+     * offline forever. Drop it, with the device-bound state that goes with it, and leave a note for the UI.
+     * Backups no longer carry this database, but older ones still do.
+     */
+    @Synchronized internal fun healIfKeyLost() {
+        if (_peer.value == null) return
+        val stored = runCatching {
+            readableDatabase.rawQuery("SELECT my_fp FROM peer WHERE id = 1", null).use { if (it.moveToFirst()) it.getString(0) else null }
+        }.getOrNull()
+        val id = runCatching { DeviceIdentity.get(context) }.getOrNull() ?: return
+        val current = runCatching { id.fingerprint }.getOrNull() ?: return
+        if (!RestorePolicy.stale(stored, current, id.createdNow)) {
+            if (stored == null) runCatching { writableDatabase.update("peer", ContentValues().apply { put("my_fp", current) }, "id = 1", null) }
+            return
+        }
+        android.util.Log.w("EdexLink", "stored pairing belongs to another key (restored backup?): resetting")
+        clear()
+        runCatching { dev.nullsect0r.edex.link.LinkSettings.get(context).onKeyLost(context) }
+    }
+
     companion object {
         @Volatile private var instance: LinkStore? = null
         fun get(context: Context) = instance ?: synchronized(this) {
-            instance ?: LinkStore(context.applicationContext).also { instance = it }
+            instance ?: LinkStore(context.applicationContext).also { instance = it; it.healIfKeyLost() }
         }
     }
+}
+
+/** Whether a stored pairing was made with a different device key than the one this phone has now. */
+object RestorePolicy {
+    /**
+     * [storedFp]: this phone's fingerprint saved with the pairing (null for pairings made before it was saved);
+     * [currentFp]: the key in the KeyStore now; [keyCreatedNow]: the key had to be generated in this process.
+     * Without a saved fingerprint, a key generated just now means the pairing can't be ours.
+     */
+    fun stale(storedFp: String?, currentFp: String, keyCreatedNow: Boolean): Boolean =
+        if (storedFp != null) storedFp != currentFp else keyCreatedNow
 }
 
 /**
