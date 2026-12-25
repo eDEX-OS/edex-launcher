@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 // Test tool, not shipped. Make laptop.p12 with keytool (EC secp256r1, alias laptop, storepass changeit), then:
-//   java [-Ddrop=20000] FakeLaptop.java   (prints the pairing URI; the emulator reaches it at 10.0.2.2)
+//   java [-Ddrop=20000] [-Dport=47820] [-Drelay=wss://…] FakeLaptop.java   (prints the pairing URI; the emulator reaches it at 10.0.2.2)
 //   Commands, one per line, appended to ./cmd: clip <text> | ring true/false | dismiss <key> |
 //   action <key> <id> [text] | media | file <path> | dropat <bytes> | drop |
 //   p2preq (link.p2p.request hotspot) | p2poffer <host> (link.p2p.offer p2p) | p2pclose | p2pcand <host> (candidates
@@ -17,6 +17,7 @@ import java.util.regex.*;
 
 public class FakeLaptop {
     static String CODE = "7k3mq9xw2p";
+    static int PORT = Integer.getInteger("port", 47820);
     static String DEVICE_ID = "0123456789abcdef0123456789abcdef";
     static String session = "11112222333344445555666677778888";
     static long lastRx = 0, nextSeq = 1;
@@ -46,10 +47,11 @@ public class FakeLaptop {
             public X509Certificate[] getAcceptedIssuers() { return new X509Certificate[0]; }
         };
         SSLContext ctx = SSLContext.getInstance("TLSv1.3"); ctx.init(kmf.getKeyManagers(), new TrustManager[]{trustAll}, null);
-        SSLServerSocket ss = (SSLServerSocket) ctx.getServerSocketFactory().createServerSocket(47820);
+        SSLServerSocket ss = (SSLServerSocket) ctx.getServerSocketFactory().createServerSocket(PORT);
         SSLParameters p = ss.getSSLParameters(); p.setProtocols(new String[]{"TLSv1.3"}); p.setNeedClientAuth(true);
         p.setApplicationProtocols(new String[]{"edexlink/1"}); ss.setSSLParameters(p);
-        String uri = "edexlink://pair?v=1&id=" + DEVICE_ID + "&n=Fake%20laptop&fp=" + laptopFp + "&c=" + CODE + "&p=47820&h=10.0.2.2";
+        String uri = "edexlink://pair?v=1&id=" + DEVICE_ID + "&n=Fake%20laptop&fp=" + laptopFp + "&c=" + CODE + "&p=" + PORT + "&h=10.0.2.2"
+            + (System.getProperty("relay") != null ? "&r=" + URLEncoder.encode(System.getProperty("relay"), "UTF-8") : "");
         System.out.println("URI " + uri); System.out.flush();
         new Thread(FakeLaptop::commands).start();
         while (true) { Socket s = ss.accept(); new Thread(() -> handle((SSLSocket) s)).start(); }
@@ -96,9 +98,9 @@ public class FakeLaptop {
                         case "dropat": dropAt = Long.parseLong(a[1]); break;
                         case "drop": if (activeSock != null) activeSock.close(); break;
                         case "p2preq": send(activeOut, "{\"t\":\"link.p2p.request\",\"b\":{\"mode\":\"hotspot\"}}"); break;
-                        case "p2poffer": send(activeOut, "{\"t\":\"link.p2p.offer\",\"b\":{\"mode\":\"p2p\",\"ssid\":\"DIRECT-fk-eDEX\",\"passphrase\":\"fakepass123\",\"freq\":2437,\"host\":\"" + a[1] + "\",\"port\":47820}}"); break;
+                        case "p2poffer": send(activeOut, "{\"t\":\"link.p2p.offer\",\"b\":{\"mode\":\"p2p\",\"ssid\":\"DIRECT-fk-eDEX\",\"passphrase\":\"fakepass123\",\"freq\":2437,\"host\":\"" + a[1] + "\",\"port\":" + PORT + "}}"); break;
                         case "p2pclose": send(activeOut, "{\"t\":\"link.p2p.close\",\"b\":{}}"); break;
-                        case "p2pcand": send(activeOut, "{\"t\":\"link.candidates\",\"b\":{\"lan\":[{\"host\":\"10.0.2.2\",\"port\":47820}],\"p2p\":[{\"host\":\"" + a[1] + "\",\"port\":47820}]}}"); break;
+                        case "p2pcand": send(activeOut, "{\"t\":\"link.candidates\",\"b\":{\"lan\":[{\"host\":\"10.0.2.2\",\"port\":" + PORT + "}],\"p2p\":[{\"host\":\"" + a[1] + "\",\"port\":" + PORT + "}]}}"); break;
                         case "revoke": reliable("pair.revoke", "{}"); break;
                     }
                 }
@@ -178,7 +180,7 @@ public class FakeLaptop {
                         helloSeen = true; started = System.currentTimeMillis();
                         send(out, "{\"t\":\"hello\",\"b\":{\"proto\":1,\"min_proto\":1,\"device_id\":\"" + DEVICE_ID + "\",\"name\":\"Fake laptop\",\"kind\":\"laptop\",\"app\":\"fake 1\",\"link\":\"" + field(json, "link") + "\",\"session\":\"" + session + "\",\"last_rx\":" + lastRx + ",\"features\":[\"status\",\"notif\",\"clip\",\"files\",\"find\",\"media\",\"calls\",\"texts\"]}}");
                         if (!session.equals(field(json, "session"))) System.out.println("SESSION MISMATCH (phone " + field(json, "session") + ")");
-                        send(out, "{\"t\":\"link.candidates\",\"b\":{\"lan\":[{\"host\":\"10.0.2.2\",\"port\":47820}]"
+                        send(out, "{\"t\":\"link.candidates\",\"b\":{\"lan\":[{\"host\":\"10.0.2.2\",\"port\":" + PORT + "}]"
                             + (System.getProperty("bt") != null ? ",\"bt\":{\"addr\":\"" + System.getProperty("bt") + "\"}" : "") + "}}");
                         send(out, "{\"t\":\"link.use\",\"b\":{\"link\":\"" + field(json, "link") + "\"}}");
                         if (outFile != null && phoneHas >= 0 && phoneHas < outFile.length()) { System.out.println("RESUME file from " + phoneHas); sendFileFrom(out, phoneHas); }

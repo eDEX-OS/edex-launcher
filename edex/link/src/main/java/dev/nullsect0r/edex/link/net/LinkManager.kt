@@ -149,6 +149,11 @@ class LinkManager(
 
     fun onCompanionSeen() { BlePresence.markSeen(); wake.trySend(Unit) }
 
+    /** Same handling, separate registration (exported: see start()). */
+    private val systemAppReceiver = object : android.content.BroadcastReceiver() {
+        override fun onReceive(c: Context, intent: android.content.Intent) = receiver.onReceive(c, intent)
+    }
+
     private val receiver = object : android.content.BroadcastReceiver() {
         override fun onReceive(c: Context, intent: android.content.Intent) {
             when (intent.action) {
@@ -230,8 +235,12 @@ class LinkManager(
         screenOn = context.getSystemService(android.os.PowerManager::class.java)?.isInteractive ?: true
         ContextCompat.registerReceiver(context, receiver, android.content.IntentFilter().apply {
             addAction(android.content.Intent.ACTION_SCREEN_ON); addAction(android.content.Intent.ACTION_SCREEN_OFF)
-            addAction(android.content.Intent.ACTION_USER_PRESENT); addAction(android.bluetooth.BluetoothAdapter.ACTION_STATE_CHANGED)
         }, ContextCompat.RECEIVER_NOT_EXPORTED)
+        // USER_PRESENT comes from SystemUI and the adapter state from the Bluetooth process, not the system uid: a
+        // not-exported receiver never gets them. Both are protected broadcasts, so exporting doesn't let apps spoof them.
+        ContextCompat.registerReceiver(context, systemAppReceiver, android.content.IntentFilter().apply {
+            addAction(android.content.Intent.ACTION_USER_PRESENT); addAction(android.bluetooth.BluetoothAdapter.ACTION_STATE_CHANGED)
+        }, ContextCompat.RECEIVER_EXPORTED)
         relayTrigger.set(RelayPolicy.Trigger.Start)
         RelayCheckWorker.schedule(context)
         scope.launch { keepaliveLoop() }
@@ -269,6 +278,7 @@ class LinkManager(
 
     fun stop() {
         runCatching { context.unregisterReceiver(receiver) }
+        runCatching { context.unregisterReceiver(systemAppReceiver) }
         runCatching { context.getSystemService(ConnectivityManager::class.java).unregisterNetworkCallback(netCallback) }
         runCatching { context.getSystemService(ConnectivityManager::class.java).unregisterNetworkCallback(localCallback) }
         stopMdns()
@@ -395,6 +405,8 @@ class LinkManager(
                 session.closeLink("relay")
             }
             val trigger = relayTrigger.get()
+            // Unpaired (or revoked) while dialling above: don't touch the relay with the old pair.
+            if (store.peer.value == null) continue
             if (trigger != null && (!added || trigger == RelayPolicy.Trigger.Bulk)) {
                 relayTrigger.compareAndSet(trigger, null)
                 val now = session.openLinks() - "relay"
