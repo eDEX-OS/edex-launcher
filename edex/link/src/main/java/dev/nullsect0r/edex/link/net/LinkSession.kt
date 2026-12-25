@@ -59,6 +59,8 @@ class LinkSession(
     @Volatile var lastFeatureMs = 0L; private set
     /** When file chunks last moved (either direction, any link). */
     @Volatile var lastBulkMs = 0L; private set
+    /** When file chunks last moved on the `p2p` link (the group / hotspot idle timer counts only these). */
+    @Volatile var lastP2pBulkMs = 0L; private set
     @Volatile var bulkMaxBtBytes = BulkPlanner.DEFAULT_BULK_MAX_BT_BYTES
 
     private fun policy() = buildJsonObject { put("keepalive_s", JsonPrimitive(keepaliveS)); put("bulk_max_bt_bytes", JsonPrimitive(bulkMaxBtBytes)) }
@@ -129,7 +131,7 @@ class LinkSession(
     }
 
     private fun onFrame(conn: LinkConnection, frame: Frame) {
-        if (frame is Frame.Binary) { markBulk(); runCatching { onBinary(frame.header, frame.data, conn.link) }; return }
+        if (frame is Frame.Binary) { markBulk(conn.link); runCatching { onBinary(frame.header, frame.data, conn.link) }; return }
         val env = (frame as? Frame.Json)?.envelope ?: return
         env.ack?.let { store.acked(it) }
         if (env.reliable) {
@@ -174,10 +176,11 @@ class LinkSession(
     }
 
     private fun markFeature() { lastFeatureMs = System.currentTimeMillis(); runCatching { onActivity() } }
-    private fun markBulk() {
+    private fun markBulk(link: String) {
         val now = System.currentTimeMillis()
         val idle = now - lastBulkMs > 5_000
         lastBulkMs = now
+        if (link == "p2p") lastP2pBulkMs = now
         if (idle) runCatching { onActivity() } // only on the first chunk after a pause, not per chunk
     }
 
@@ -239,7 +242,7 @@ class LinkSession(
     fun sendBinary(header: JsonObject, data: ByteArray, on: LinkConnection? = bulkLink()): Boolean {
         val c = on ?: return false
         return runCatching { c.sendBytes(dev.nullsect0r.edex.link.proto.FrameCodec.encodeBinary(header, data)) }
-            .onFailure { c.close() }.onSuccess { markBulk() }.isSuccess
+            .onFailure { c.close() }.onSuccess { markBulk(c.link) }.isSuccess
     }
 
     fun closeLink(link: String) { links[link]?.close() }

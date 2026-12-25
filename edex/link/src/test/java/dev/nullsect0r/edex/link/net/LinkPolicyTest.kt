@@ -125,3 +125,10 @@ class RelayPolicyTest {
         assertFalse(RelayPolicy.shouldRelease(listOf("lan"), bulkWanted = false, isActive = true))
     }
 }
+
+class NoLinkRetryTest {
+    @Test fun backsOffThenStops() {
+        assertEquals(listOf(10_000L, 30_000L, 60_000L, 120_000L), (0..3).map { RelayPolicy.noLinkRetryMs(it) })
+        assertNull(RelayPolicy.noLinkRetryMs(4))
+    }
+}

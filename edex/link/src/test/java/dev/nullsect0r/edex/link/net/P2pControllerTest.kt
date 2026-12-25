@@ -19,10 +19,12 @@ class P2pControllerTest {
         var joinError: String? = null
         var hotspot = HotspotResult("DIRECT-phone", "secretpass")
         val calls = mutableListOf<String>()
-        override suspend fun joinGroup(ssid: String, passphrase: String, freqMhz: Int?): String? { calls += "join $ssid $passphrase $freqMhz"; return joinError }
+        override var onHotspotStopped: (() -> Unit)? = null
+        override suspend fun joinGroup(ssid: String, passphrase: String, freqMhz: Int?, groupOwner: String?): String? { calls += "join $ssid $passphrase $freqMhz"; return joinError }
         override fun leaveGroup() { calls += "leave" }
         override suspend fun startHotspot(): HotspotResult { calls += "hotspot"; return hotspot }
         override fun stopHotspot() { calls += "stopHotspot" }
+        override fun release() { calls += "release" }
     }
 
     private class FakeHost : P2pHost {
@@ -32,7 +34,7 @@ class P2pControllerTest {
         var link = false
         var enabled = true
         var now = 1_000_000L
-        var lastBulk = 0L
+        var lastP2pBulk = 0L
         override fun send(t: String, b: JsonObject) { sent += t to b }
         override suspend fun dial(host: String, port: Int): Boolean {
             dials += "$host:$port"
@@ -42,7 +44,7 @@ class P2pControllerTest {
         override fun closeLink() { link = false }
         override fun enabled() = enabled
         override fun nowMs() = now
-        override fun lastBulkMs() = lastBulk
+        override fun lastP2pBulkMs() = lastP2pBulk
         fun types() = sent.map { it.first }
     }
 
@@ -59,7 +61,7 @@ class P2pControllerTest {
         put("p2p", buildJsonArray { add(buildJsonObject { put("host", JsonPrimitive(host)); put("port", JsonPrimitive(47820)) }) })
     }
 
-    @Test fun p2pOfferJoinsAndDialsTheOffersHost() = runBlocking {
+    @Test fun p2pOfferJoinsDialsThenAnswersOk() = runBlocking {
         host.reachable = setOf("192.168.49.1:47820")
         c.onControl("link.p2p.offer", offer)
         assertEquals(listOf("join DIRECT-xy-eDEX pw12345678 5180"), radio.calls)
@@ -80,12 +82,27 @@ class P2pControllerTest {
         assertTrue(host.dials.isEmpty())
     }
 
-    @Test fun joinedButUnreachableLeavesAndCloses() = runBlocking {
+    /**
+     * The laptop (p2p.rs) moves on to asking for our hotspot only on ok:false while Offered; a close would put it
+     * back to Idle and it would raise the same group again. So: one result, ok:false, after the dials; no close.
+     */
+    @Test fun joinedButUnreachableAnswersOkFalseNotClose() = runBlocking {
         c.onControl("link.p2p.offer", offer)
         assertEquals(2, host.dials.size)
-        assertEquals(listOf("link.p2p.result", "link.p2p.close"), host.types())
+        assertEquals(listOf("link.p2p.result"), host.types())
+        assertEquals("false", host.sent[0].second["ok"]!!.jsonPrimitive.content)
+        assertEquals("unreachable", host.sent[0].second["error"]!!.jsonPrimitive.content)
         assertTrue("leave" in radio.calls)
         assertEquals(P2pController.Mode.Idle, c.mode)
+    }
+
+    @Test fun dialsStopAtTheOfferBudget() = runBlocking {
+        val slow = P2pController(radio, object : P2pHost by host {
+            override suspend fun dial(host: String, port: Int): Boolean { this@P2pControllerTest.host.now += 10_000; return this@P2pControllerTest.host.dial(host, port) }
+        }, dialAttempts = 8, dialSpacingMs = 1, offerBudgetMs = 40_000)
+        slow.onControl("link.p2p.offer", offer)
+        assertEquals(4, host.dials.size) // 4 × 10 s reaches the 40 s budget: answer before the laptop's 45 s
+        assertEquals("false", host.sent.single().second["ok"]!!.jsonPrimitive.content)
     }
 
     @Test fun disabledTransportRefuses() = runBlocking {
@@ -135,7 +152,7 @@ class P2pControllerTest {
     @Test fun idleSixtySecondsTearsDownAndSendsClose() = runBlocking {
         host.reachable = setOf("192.168.49.1:47820")
         c.onControl("link.p2p.offer", offer)
-        host.now += 30_000; host.lastBulk = host.now
+        host.now += 30_000; host.lastP2pBulk = host.now
         host.now += 59_000; c.tick()
         assertEquals(P2pController.Mode.Group, c.mode)
         host.now += 1_000; c.tick()
@@ -180,6 +197,53 @@ class P2pControllerTest {
         radio.hotspot = HotspotResult(error = "no")
         assertFalse(c.raiseForBulk(timeoutMs = 5_000, pollMs = 5))
         assertTrue(host.sent.isEmpty()) // the laptop didn't ask: nothing to answer
+    }
+
+    @Test fun repeatedHotspotRequestOffersAgain() = runBlocking {
+        c.raiseForBulk(timeoutMs = 0, pollMs = 1) // our own big file raised it
+        assertEquals(P2pController.Mode.Hotspot, c.mode)
+        c.onControl("link.p2p.request", request)
+        assertEquals(listOf("link.p2p.offer", "link.p2p.offer"), host.types())
+        assertEquals(listOf("hotspot"), radio.calls) // not restarted
+        assertEquals("DIRECT-phone", host.sent[1].second["ssid"]!!.jsonPrimitive.content)
+    }
+
+    @Test fun hotspotStoppedBySystemTearsDownAndNextRequestRestarts() = runBlocking {
+        c.onControl("link.p2p.request", request)
+        radio.onHotspotStopped!!.invoke()
+        c.tick()
+        assertEquals(P2pController.Mode.Idle, c.mode)
+        assertEquals("link.p2p.close", host.types().last())
+        c.onControl("link.p2p.request", request)
+        assertEquals(listOf("hotspot", "stopHotspot", "hotspot"), radio.calls)
+        assertEquals(P2pController.Mode.Hotspot, c.mode)
+    }
+
+    @Test fun noP2pLinkFor45sTearsDown() = runBlocking {
+        c.onControl("link.p2p.request", request)
+        host.lastP2pBulk = 0
+        host.now += 44_000; c.tick()
+        assertEquals(P2pController.Mode.Hotspot, c.mode)
+        host.now += 1_000; c.tick()
+        assertEquals(P2pController.Mode.Idle, c.mode)
+        assertTrue("stopHotspot" in radio.calls)
+    }
+
+    @Test fun linkWithoutP2pBulkIdlesOutAfter60s() = runBlocking {
+        host.reachable = setOf("192.168.49.1:47820")
+        c.onControl("link.p2p.offer", offer)
+        host.now += 59_000; c.tick()
+        assertEquals(P2pController.Mode.Group, c.mode) // the link is up: the no-link timer doesn't apply
+        host.now += 1_000; c.tick()
+        assertEquals(P2pController.Mode.Idle, c.mode)
+    }
+
+    @Test fun shutdownNowTearsDownAndReleases() = runBlocking {
+        c.onControl("link.p2p.request", request)
+        c.shutdownNow()
+        assertEquals(P2pController.Mode.Idle, c.mode)
+        assertEquals(listOf("hotspot", "stopHotspot", "release"), radio.calls)
+        assertEquals("link.p2p.close", host.types().last())
     }
 
     @Test fun shutdownTellsTheLaptop() = runBlocking {

@@ -11,7 +11,9 @@ import dev.nullsect0r.edex.link.proto.Envelope
 import kotlinx.coroutines.CoroutineExceptionHandler
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -66,9 +68,10 @@ object LinkRuntime {
     /**
      * Full unpair, from the settings page or when the laptop revokes (pair.revoke, [notifyLaptop] false):
      * tells the laptop, drops the relay registration, the BT bond, the CDM association and the device key,
-     * and stops the service. The next pairing starts from a new identity.
+     * and stops the service. The next pairing starts from a new identity. Runs on IO (relay and keystore work
+     * may block for seconds) and isn't cancelled when the caller's scope (the settings screen) goes away.
      */
-    suspend fun unpair(context: Context, notifyLaptop: Boolean = true) {
+    suspend fun unpair(context: Context, notifyLaptop: Boolean = true) = withContext(Dispatchers.IO + NonCancellable) {
         val app = context.applicationContext
         val m = manager
         if (m != null) m.forget(notifyLaptop)

@@ -111,5 +111,14 @@ object RelayPolicy {
 
     /** How long to wait for the peer when checking: briefly, it's a look, not a hold. */
     const val CHECK_WAIT_S = 8L
+    /**
+     * After every link dropped, the relay is looked at again this many seconds later (one after the other)
+     * while nothing came back: the laptop may take a while to rejoin the relay (e.g. it changed Wi-Fi).
+     */
+    val NO_LINK_RETRY_S = listOf(10L, 30L, 60L, 120L)
+
+    /** Delay before the [step]th re-check after all links dropped (0-based), or null when done. */
+    fun noLinkRetryMs(step: Int): Long? = NO_LINK_RETRY_S.getOrNull(step)?.times(1000)
     const val PERIODIC_MINUTES = 15L
 }
+

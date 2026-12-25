@@ -173,7 +173,7 @@ fun LinkSettingsScreen() {
                 TextButton({
                     when (s) {
                         is Step.Runtime -> requestPermissions.launch(s.permissions.toTypedArray())
-                        is Step.Special -> { step = null; context.startActivity(LinkPermissions.settingsIntent(context, s.access)) }
+                        is Step.Special -> { step = null; LinkPermissions.openSettings(context, s.access) }
                     }
                 }) { Text(action) }
             },
@@ -386,7 +386,8 @@ fun LinkSettingsScreen() {
                 for (t in LinkSettings.Transport.entries) {
                     SwitchPreference(
                         title = t.label,
-                        summary = if (t in disabled) "Off" else "On (chosen automatically)",
+                        summary = if (t == LinkSettings.Transport.WifiDirect && !dev.nullsect0r.edex.link.net.P2pLink.supported()) "Needs Android 13"
+                            else if (t in disabled) "Off" else "On (chosen automatically)",
                         value = t !in disabled,
                         onValueChanged = { settings.setTransportDisabled(t, !it) },
                     )

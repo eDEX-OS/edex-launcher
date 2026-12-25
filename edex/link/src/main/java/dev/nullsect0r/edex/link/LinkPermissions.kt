@@ -65,6 +65,23 @@ object LinkPermissions {
             else Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS)
     }.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
 
+    /**
+     * Opens [settingsIntent]; some builds (Go, TV, a few OEMs) lack the direct screen: falls back to the general
+     * list, then to the app's details page.
+     */
+    fun openSettings(context: Context, access: SpecialAccess) {
+        val fallbacks = listOfNotNull(
+            settingsIntent(context, access),
+            if (access == SpecialAccess.BatteryOptimization) Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS) else null,
+            Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:" + context.packageName)),
+        )
+        for (i in fallbacks) {
+            try { context.startActivity(i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)); return }
+            catch (e: android.content.ActivityNotFoundException) { continue }
+            catch (e: SecurityException) { continue }
+        }
+    }
+
     fun label(permission: String): String = when (permission) {
         Manifest.permission.BLUETOOTH_SCAN, Manifest.permission.BLUETOOTH_CONNECT,
         Manifest.permission.BLUETOOTH_ADVERTISE -> "Nearby devices (Bluetooth)"

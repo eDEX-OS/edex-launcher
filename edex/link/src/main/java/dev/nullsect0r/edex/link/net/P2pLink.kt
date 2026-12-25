@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 // The Android radio behind P2pController (PROTOCOL §6.4): joins the laptop's Wi-Fi Direct group with the
 // credentials from link.p2p.offer (WifiP2pConfig.Builder, Android 10+, no user prompt) and raises the phone's
-// LocalOnlyHotspot as the fallback.
+// LocalOnlyHotspot as the fallback. Both need Android 13 (NEARBY_WIFI_DEVICES): before that they need fine
+// location with location services on, which eDEX Link doesn't ask for, so the manager reports p2p as off there.
 package dev.nullsect0r.edex.link.net
 
 import android.Manifest
@@ -27,16 +28,21 @@ class AndroidP2pRadio(context: Context) : P2pRadio {
     private val p2p: WifiP2pManager? = context.getSystemService(WifiP2pManager::class.java)
     private val channel: WifiP2pManager.Channel? by lazy { p2p?.initialize(this.context, Looper.getMainLooper(), null) }
     @Volatile private var reservation: WifiManager.LocalOnlyHotspotReservation? = null
+    @Volatile override var onHotspotStopped: (() -> Unit)? = null
+    @Volatile private var channelUsed = false
 
-    private fun nearbyWifiGranted() = Build.VERSION.SDK_INT < 33 ||
+    private fun nearbyWifiGranted() = supported() &&
         ContextCompat.checkSelfPermission(context, Manifest.permission.NEARBY_WIFI_DEVICES) == PackageManager.PERMISSION_GRANTED
 
     @SuppressLint("MissingPermission")
-    override suspend fun joinGroup(ssid: String, passphrase: String, freqMhz: Int?): String? {
-        if (Build.VERSION.SDK_INT < 29) return "Wi-Fi Direct joining needs Android 10"
+    override suspend fun joinGroup(ssid: String, passphrase: String, freqMhz: Int?, groupOwner: String?): String? {
+        if (!supported()) return "Wi-Fi Direct needs Android 13"
         if (!nearbyWifiGranted()) return "Nearby Wi-Fi permission missing"
         val mgr = p2p ?: return "no Wi-Fi Direct"
         val ch = channel ?: return "no Wi-Fi Direct"
+        channelUsed = true
+        // Still in an older group (ours or someone else's): leave it first, or "formed" below would be stale.
+        if (connectionInfo(mgr, ch)?.groupFormed == true) { leaveGroup(); delay(1_000) }
         val config = WifiP2pConfig.Builder().setNetworkName(ssid).setPassphrase(passphrase).apply {
             freqMhz?.takeIf { it > 0 }?.let { runCatching { setGroupOperatingFrequency(it) } }
         }.build()
@@ -53,7 +59,9 @@ class AndroidP2pRadio(context: Context) : P2pRadio {
         val deadline = System.currentTimeMillis() + 20_000
         var formed = false
         while (System.currentTimeMillis() < deadline) {
-            if (connectionInfo(mgr, ch)?.groupFormed == true) { formed = true; break }
+            val info = connectionInfo(mgr, ch)
+            if (info?.groupFormed == true && !info.isGroupOwner &&
+                (groupOwner == null || info.groupOwnerAddress?.hostAddress == groupOwner)) { formed = true; break }
             delay(500)
         }
         if (!formed) { leaveGroup(); return "Wi-Fi Direct group didn't form" }
@@ -62,16 +70,25 @@ class AndroidP2pRadio(context: Context) : P2pRadio {
 
     @SuppressLint("MissingPermission")
     private suspend fun connectionInfo(mgr: WifiP2pManager, ch: WifiP2pManager.Channel): WifiP2pInfo? =
-        suspendCancellableCoroutine { cont ->
-            try { mgr.requestConnectionInfo(ch) { info -> if (cont.isActive) cont.resume(info) } }
-            catch (e: Exception) { if (cont.isActive) cont.resume(null) }
+        // The callback never comes if the channel disconnected: don't hang the controller's lock on it.
+        withTimeoutOrNull(3_000) {
+            suspendCancellableCoroutine { cont ->
+                try { mgr.requestConnectionInfo(ch) { info -> if (cont.isActive) cont.resume(info) } }
+                catch (e: Exception) { if (cont.isActive) cont.resume(null) }
+            }
         }
 
     @SuppressLint("MissingPermission")
     override fun leaveGroup() {
         val mgr = p2p ?: return
         val ch = channel ?: return
+        channelUsed = true
         runCatching { mgr.removeGroup(ch, null) }
+    }
+
+    override fun release() {
+        stopHotspot()
+        if (channelUsed && Build.VERSION.SDK_INT >= 27) runCatching { channel?.close() }
     }
 
     @SuppressLint("MissingPermission")
@@ -86,7 +103,7 @@ class AndroidP2pRadio(context: Context) : P2pRadio {
                         override fun onStarted(res: WifiManager.LocalOnlyHotspotReservation) {
                             if (cont.isActive) cont.resume(res) else res.close()
                         }
-                        override fun onStopped() { reservation = null }
+                        override fun onStopped() { reservation = null; runCatching { onHotspotStopped?.invoke() } }
                         override fun onFailed(reason: Int) { if (cont.isActive) cont.resume("hotspot failed ($reason)") }
                     }, Handler(Looper.getMainLooper()))
                 } catch (e: Exception) {
@@ -120,8 +137,8 @@ class AndroidP2pRadio(context: Context) : P2pRadio {
 }
 
 object P2pLink {
-    /** Leaves any group / hotspot this app holds (unpair). */
-    fun leave(context: Context) {
-        AndroidP2pRadio(context).leaveGroup()
-    }
+    /** Wi-Fi Direct joins and the LocalOnlyHotspot without location permission: Android 13+. */
+    fun supported() = Build.VERSION.SDK_INT >= 33
 }
+
+private fun supported() = P2pLink.supported()
