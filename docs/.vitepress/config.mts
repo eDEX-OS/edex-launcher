@@ -7,6 +7,8 @@ import { ContributorGuideSidebar } from '../docs/contributor-guide/sidebar.ts'
 export default defineConfig({
   title: 'Kvaesitso',
   description: 'A search-focused, free and open source launcher for Android',
+  // Maintainer notes, not a site page.
+  srcExclude: ['RELEASING.md'],
   themeConfig: {
     logo: '/icon.png',
     // https://vitepress.dev/reference/default-theme-config
