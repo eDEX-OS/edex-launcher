@@ -114,7 +114,7 @@ object FrameCodec {
         else -> {
             if (payload.size < 4) throw FrameException("short binary frame")
             val hl = ByteBuffer.wrap(payload, 0, 4).int
-            if (hl < 0 || 4 + hl > payload.size) throw FrameException("bad binary header length")
+            if (hl < 0 || hl > payload.size - 4) throw FrameException("bad binary header length")
             val header = try { Link.json.parseToJsonElement(payload.copyOfRange(4, 4 + hl).toString(Charsets.UTF_8)).jsonObject } catch (e: Exception) { throw FrameException("bad binary header") }
             Frame.Binary(header, payload.copyOfRange(4 + hl, payload.size))
         }
