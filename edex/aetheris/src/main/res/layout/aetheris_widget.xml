@@ -1,5 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <!-- SPDX-License-Identifier: AGPL-3.0-or-later -->
+<!-- Hosts often give a 1-row widget only its 64dp minHeight (minus their own padding): keep the vertical
+     padding small and autosize the text, as in the Link widget, so the second line never clips. -->
 <LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
     android:id="@+id/aetheris_widget_root"
     android:layout_width="match_parent"
@@ -7,21 +9,33 @@
     android:background="#CC070907"
     android:gravity="center_vertical"
     android:orientation="vertical"
-    android:padding="12dp">
+    android:paddingHorizontal="12dp"
+    android:paddingVertical="4dp">
     <TextView
         android:id="@+id/aetheris_widget_title"
-        android:layout_width="wrap_content"
-        android:layout_height="wrap_content"
+        android:layout_width="match_parent"
+        android:layout_height="0dp"
+        android:layout_weight="2"
+        android:autoSizeMaxTextSize="12sp"
+        android:autoSizeMinTextSize="6sp"
+        android:autoSizeTextType="uniform"
         android:fontFamily="monospace"
+        android:gravity="bottom"
+        android:maxLines="1"
         android:text="AETHERIS"
-        android:textColor="#00D4FF"
-        android:textSize="12sp" />
+        android:textColor="#00D4FF" />
     <TextView
         android:id="@+id/aetheris_widget_line"
-        android:layout_width="wrap_content"
-        android:layout_height="wrap_content"
+        android:layout_width="match_parent"
+        android:layout_height="0dp"
+        android:layout_weight="3"
+        android:autoSizeMaxTextSize="14sp"
+        android:autoSizeMinTextSize="7sp"
+        android:autoSizeTextType="uniform"
+        android:ellipsize="end"
         android:fontFamily="monospace"
+        android:gravity="top"
+        android:maxLines="2"
         android:text="…"
-        android:textColor="#E3E8E6"
-        android:textSize="14sp" />
+        android:textColor="#E3E8E6" />
 </LinearLayout>
