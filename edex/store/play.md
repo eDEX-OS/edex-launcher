@@ -18,8 +18,8 @@ not recruit testers** (PLAN M5). Uploads happen only after Ari says so.
 | Permission | Declaration |
 |---|---|
 | `QUERY_ALL_PACKAGES` | Core purpose is a launcher (device home screen) that lists and searches all installed apps. Permitted use: "Launcher". |
-| Location (coarse/fine) | Weather widget and nearby-places search, only when the user enables them; foreground only. |
-| Contacts, calendar | Searched on the device when the user enables those search providers; never uploaded. |
+| Location (coarse/fine) | Weather widget and nearby-places search, only when the user enables them; foreground only. Location permissions declaration (2026-12-25): "Search nearby" + "Other" (weather for the current place); fine is needed for distance-ranked nearby places; the location button can't serve type-to-search on the home screen. |
+| Contacts, calendar | Searched on the device when the user enables those search providers; never uploaded. Contacts permission declaration (2026-12-25): features "Dialing or SMS sending", "Connect to another device" (caller name on the paired computer), "Other" (live type-to-search over all contacts); the picker can't do live search or ringing-time lookups. |
 | `POST_NOTIFICATIONS` | Optional Aetheris notifications (off by default); eDEX Link's persistent connection notification, find-my-phone, file transfers and laptop media controls. |
 | `CALL_PHONE` | Calling a contact from search, only on the user's tap. |
 | Accessibility service | Removed from the Play build (`app/app/src/play/AndroidManifest.xml`); gesture lock/recents need it, so those gestures are unavailable there. |
