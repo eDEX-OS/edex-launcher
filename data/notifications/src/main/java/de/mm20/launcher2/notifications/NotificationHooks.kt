@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-License-Identifier: AGPL-3.0-or-later
 // eDEX: lets other modules (eDEX Link) observe the launcher's one notification listener instead of
 // registering a second one (a single notification-access toggle for the user).
 package de.mm20.launcher2.notifications
