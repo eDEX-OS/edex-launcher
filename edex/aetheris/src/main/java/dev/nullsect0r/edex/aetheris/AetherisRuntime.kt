@@ -25,6 +25,8 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
@@ -89,18 +91,18 @@ object AetherisRuntime {
                 val client = AetherisClient.get(store)
                 runCatching { client.rotateIfDue() }.onFailure { Log.w(TAG, "rotate", it) }
                 AetherisCatchUpWorker.schedule(app)
-                // Re-evaluated on every screen change and when the grace after screen-off runs out.
-                combine(screen, graceTick) { s, _ -> s }.collectLatest { s ->
-                    val now = System.currentTimeMillis()
-                    val live = AetherisLivePolicy.live(s.on, s.offAtMs, now)
-                    isLive = live
-                    if (!live) { Log.d(TAG, "screen off: channel and stream closed until the screen is on"); return@collectLatest }
-                    AetherisLivePolicy.msUntilNotLive(s.on, s.offAtMs, now)?.let { ms -> launch { delay(ms + 50); graceTick.value++ } }
-                    launch { loop("channel") { client.channel("notify") { onChannel(app, client, it) } } }
-                    launch { streamLoop(app, store, client) }
-                    // The widget isn't visible with the screen off: refresh while live, and at once when it turns on.
-                    if (s.on) launch { while (isActive) { refreshWidget(app); delay(15 * 60_000L) } }
-                }
+                // The grace after screen-off runs out by itself: tick then so [live] re-evaluates.
+                launch { screen.collectLatest { sc -> AetherisLivePolicy.msUntilNotLive(sc.on, sc.offAtMs, System.currentTimeMillis())?.let { delay(it + 50); graceTick.value++ } } }
+                // The widget isn't visible with the screen off: refresh while it's on, and at once when it turns on.
+                launch { screen.map { it.on }.distinctUntilChanged().collectLatest { on -> while (on && isActive) { refreshWidget(app); delay(15 * 60_000L) } } }
+                combine(screen, graceTick) { sc, _ -> AetherisLivePolicy.live(sc.on, sc.offAtMs, System.currentTimeMillis()) }
+                    .distinctUntilChanged()
+                    .collectLatest { live ->
+                        isLive = live
+                        if (!live) { Log.d(TAG, "screen off: channel and stream closed until the screen is on"); return@collectLatest }
+                        launch { loop("channel") { client.channel("notify") { onChannel(app, client, it) } } }
+                        launch { streamLoop(app, store, client) }
+                    }
             }
         }
     }
@@ -112,7 +114,8 @@ object AetherisRuntime {
     /**
      * The notification stream, only while it's worth anything: notifications on and the Aetheris app not
      * installed (the app gets the same events and notifies itself; everything here would be dropped). Each open
-     * stream is pinged by the server every 15 s, which keeps the radio awake. After a pause the stream starts
+     * stream is pinged by the server every 15 s, which keeps the radio awake (so it runs only while live, see
+     * AetherisLive.kt). After a pause the stream starts
      * from now rather than replaying what the app already showed.
      */
     private suspend fun CoroutineScope.streamLoop(app: Context, store: AetherisStore, client: AetherisClient) {
