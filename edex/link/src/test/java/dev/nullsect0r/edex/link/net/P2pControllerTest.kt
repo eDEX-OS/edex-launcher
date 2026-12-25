@@ -45,6 +45,8 @@ class P2pControllerTest {
         override fun enabled() = enabled
         override fun nowMs() = now
         override fun lastP2pBulkMs() = lastP2pBulk
+        var hotspotDrops = false
+        override fun hotspotWouldDropLink() = hotspotDrops
         fun types() = sent.map { it.first }
     }
 
@@ -131,6 +133,17 @@ class P2pControllerTest {
         host.reachable = setOf("192.168.43.20:47820")
         c.onCandidates(candidates("192.168.43.20"))
         assertTrue(host.link)
+    }
+
+    @Test fun hotspotThatWouldDropWifiIsRefused() = runBlocking {
+        host.hotspotDrops = true
+        c.onControl("link.p2p.request", request)
+        assertTrue(radio.calls.isEmpty())
+        val (t, b) = host.sent.single()
+        assertEquals("link.p2p.result", t)
+        assertEquals("false", b["ok"]!!.jsonPrimitive.content)
+        assertEquals(P2pController.Mode.Idle, c.mode)
+        assertFalse(c.raiseForBulk(timeoutMs = 10, pollMs = 1))
     }
 
     @Test fun hotspotFailureAnswersOkFalse() = runBlocking {

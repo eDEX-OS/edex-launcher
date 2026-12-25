@@ -139,6 +139,16 @@ class AndroidP2pRadio(context: Context) : P2pRadio {
 object P2pLink {
     /** Wi-Fi Direct joins and the LocalOnlyHotspot without location permission: Android 13+. */
     fun supported() = Build.VERSION.SDK_INT >= 33
+
+    /** A LocalOnlyHotspot would take the Wi-Fi radio away from the current Wi-Fi connection. */
+    @Suppress("DEPRECATION") // allNetworks: still the simplest "is any Wi-Fi network up" check
+    fun hotspotStopsWifi(context: Context): Boolean {
+        if (Build.VERSION.SDK_INT < 30) return true
+        val wifi = context.getSystemService(WifiManager::class.java) ?: return false
+        if (wifi.isStaApConcurrencySupported) return false
+        val cm = context.getSystemService(android.net.ConnectivityManager::class.java) ?: return false
+        return cm.allNetworks.any { cm.getNetworkCapabilities(it)?.hasTransport(android.net.NetworkCapabilities.TRANSPORT_WIFI) == true }
+    }
 }
 
 private fun supported() = P2pLink.supported()

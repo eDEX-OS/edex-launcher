@@ -136,6 +136,7 @@ class LinkManager(
         override fun enabled() = "p2p" !in disabled() && P2pLink.supported()
         override fun nowMs() = System.currentTimeMillis()
         override fun lastP2pBulkMs() = session.lastP2pBulkMs
+        override fun hotspotWouldDropLink() = (session.openLinks() - "bt" - "p2p").isNotEmpty() && P2pLink.hotspotStopsWifi(context)
     })
 
     /**

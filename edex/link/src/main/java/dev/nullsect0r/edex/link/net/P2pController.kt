@@ -53,6 +53,11 @@ interface P2pHost {
     fun nowMs(): Long
     /** When bulk bytes (file chunks) last moved on the `p2p` link. Bluetooth or relay traffic doesn't count. */
     fun lastP2pBulkMs(): Long
+    /**
+     * Raising a hotspot would cut a link the session is using: the phone can't run Wi-Fi and a hotspot at once
+     * and a link (LAN, tailnet or the relay) goes over its Wi-Fi.
+     */
+    fun hotspotWouldDropLink(): Boolean = false
 }
 
 class P2pController(
@@ -144,6 +149,11 @@ class P2pController(
             upSinceMs = host.nowMs()
             offer(up)
             return true
+        }
+        // The offer would die with the Wi-Fi link (and the laptop's retries would cut it again every few minutes).
+        if (host.hotspotWouldDropLink()) {
+            if (answer) result(false, "hotspot would drop the phone's Wi-Fi")
+            return false
         }
         if (mode != Mode.Idle) teardown(sendClose = false)
         mode = Mode.HotspotStarting
