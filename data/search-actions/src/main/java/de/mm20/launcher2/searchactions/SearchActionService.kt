@@ -82,14 +82,14 @@ internal class SearchActionServiceImpl(
                 }
             }
 
-            results += EdexSearchActionHooks.build(context, query) // eDEX
-
             for (builder in it) {
                 val result = builder.build(context, classificationResult)
                 if (result != null) {
                     results += result
                 }
             }
+
+            results += EdexSearchActionHooks.build(context, query) // eDEX: after the regular actions
 
             results.toImmutableList()
         }

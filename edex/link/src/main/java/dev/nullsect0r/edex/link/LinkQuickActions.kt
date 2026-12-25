@@ -7,20 +7,21 @@ import android.content.Context
 import android.content.Intent
 import android.widget.Toast
 
-enum class LinkQuickAction(val label: String, private val words: List<String>) {
-    SendClipboard("Send clipboard to laptop", listOf("send", "clipboard", "clip", "copy", "paste", "laptop", "link", "edex")),
-    RingLaptop("Ring laptop", listOf("ring", "find", "locate", "laptop", "link", "edex")),
-    SendFile("Send file to laptop", listOf("send", "file", "files", "share", "upload", "laptop", "link", "edex"));
+enum class LinkQuickAction(val label: String, private val words: List<String>, private val anchors: List<String>) {
+    SendClipboard("Send clipboard to laptop", listOf("send", "clipboard", "clip", "copy", "paste", "laptop", "link", "edex"), listOf("clipboard", "laptop", "edex")),
+    RingLaptop("Ring laptop", listOf("ring", "find", "locate", "laptop", "link", "edex"), listOf("ring", "laptop", "edex")),
+    SendFile("Send file to laptop", listOf("send", "file", "files", "share", "upload", "laptop", "link", "edex"), listOf("file", "files", "laptop", "edex"));
 
     /**
-     * Every word of the query must start one of this action's words ("ring", "send fi", "laptop" …), and
-     * the query needs 3+ letters so single keystrokes don't fill the results.
+     * Every word of the query must start one of this action's words ("ring", "send fi", "laptop" …), and one
+     * word must be a whole anchor word ("laptop", "ring", "clipboard", "file"), so everyday queries like
+     * "copy", "send" or "find" don't offer laptop actions.
      */
     fun matches(query: String): Boolean {
         val q = query.trim().lowercase()
         if (q.count { it.isLetter() } < 3) return false
         val parts = q.split(Regex("\\s+")).filter { it.isNotEmpty() && it != "to" && it != "the" && it != "my" }
-        return parts.isNotEmpty() && parts.all { p -> words.any { it.startsWith(p) } }
+        return parts.isNotEmpty() && parts.all { p -> words.any { it.startsWith(p) } } && parts.any { it in anchors }
     }
 
     /** Runs the action (from the launcher's search). */

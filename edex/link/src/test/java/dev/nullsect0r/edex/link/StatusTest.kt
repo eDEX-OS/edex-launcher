@@ -62,11 +62,14 @@ class StatusTest {
         assertEquals(LinkQuickAction.entries.toList(), LinkQuickAction.match("laptop"))
         assertEquals(listOf(LinkQuickAction.RingLaptop), LinkQuickAction.match("ring"))
         assertEquals(listOf(LinkQuickAction.RingLaptop), LinkQuickAction.match("Ring my laptop"))
-        assertEquals(listOf(LinkQuickAction.SendClipboard), LinkQuickAction.match("clip"))
-        assertEquals(listOf(LinkQuickAction.SendClipboard, LinkQuickAction.SendFile), LinkQuickAction.match("send"))
-        assertEquals(listOf(LinkQuickAction.SendFile), LinkQuickAction.match("send fi"))
+        assertEquals(listOf(LinkQuickAction.SendClipboard), LinkQuickAction.match("clipboard"))
+        assertEquals(listOf(LinkQuickAction.SendFile), LinkQuickAction.match("send file"))
         assertEquals(listOf(LinkQuickAction.SendFile), LinkQuickAction.match("send file to laptop"))
+        assertEquals(listOf(LinkQuickAction.SendClipboard, LinkQuickAction.SendFile), LinkQuickAction.match("send to laptop"))
         assertEquals(emptyList<LinkQuickAction>(), LinkQuickAction.match("ri"))
         assertEquals(emptyList<LinkQuickAction>(), LinkQuickAction.match("weather"))
+        // Everyday words alone don't offer laptop actions (Enter could otherwise send the clipboard).
+        for (q in listOf("copy", "paste", "send", "share", "find", "link", "loca", "fil", "clip", "send fi"))
+            assertEquals(q, emptyList<LinkQuickAction>(), LinkQuickAction.match(q))
     }
 }
