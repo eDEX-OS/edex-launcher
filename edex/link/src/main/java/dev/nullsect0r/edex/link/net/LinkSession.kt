@@ -136,14 +136,14 @@ class LinkSession(
         env.ack?.let { store.acked(it) }
         if (env.reliable) {
             val st = store.state() ?: return
-            when {
-                env.seq == st.lastRx + 1 -> {
+            when (classifyRx(env.seq, st.lastRx)) {
+                Rx.Deliver -> {
                     store.setLastRx(env.seq)
                     scheduleAck()
                     handleReliable(env)
                 }
-                env.seq <= st.lastRx -> scheduleAck() // duplicate: just re-acknowledge
-                else -> {} // gap: the laptop replays
+                Rx.Duplicate -> scheduleAck() // duplicate: just re-acknowledge
+                Rx.Gap -> {} // gap: the laptop replays
             }
             return
         }
@@ -264,4 +264,13 @@ class LinkSession(
          */
         val DROP_WHEN_OFFLINE = setOf("notif.posted", "clip.set", "media.state")
     }
+}
+
+/** What to do with an incoming reliable message (§5.2): the next one in order, one already seen, or one past a gap. */
+internal enum class Rx { Deliver, Duplicate, Gap }
+
+internal fun classifyRx(seq: Long, lastRx: Long): Rx = when {
+    seq == lastRx + 1 -> Rx.Deliver
+    seq <= lastRx -> Rx.Duplicate
+    else -> Rx.Gap
 }
