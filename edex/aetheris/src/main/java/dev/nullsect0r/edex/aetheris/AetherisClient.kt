@@ -75,7 +75,7 @@ internal class SseParser {
     }
 }
 
-class AetherisClient(private val store: AetherisStore) {
+class AetherisClient(private val store: AetherisCredentials) {
     private val http = HttpClient(OkHttp) {
         install(HttpTimeout) {
             connectTimeoutMillis = 15_000
