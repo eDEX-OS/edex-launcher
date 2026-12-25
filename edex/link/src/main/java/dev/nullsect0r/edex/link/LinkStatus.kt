@@ -104,7 +104,7 @@ class LinkStatus(private val context: Context, private val session: LinkSession)
     private val nm = context.getSystemService(NotificationManager::class.java)
     @Volatile private var caps: NetworkCapabilities? = null
     @Volatile private var cellLevel: Int? = null
-    private var signalCallback: Any? = null
+    @Volatile private var signalCallback: Any? = null
 
     private fun on() = LinkFeature.Battery in LinkSettings.get(context).features.value
 
@@ -134,13 +134,17 @@ class LinkStatus(private val context: Context, private val session: LinkSession)
                     override fun onSignalStrengthsChanged(s: SignalStrength) { cellLevel = s.level; scheduleDevice() }
                 }
                 tm.registerTelephonyCallback(context.mainExecutor, cb); signalCallback = cb
-            } else {
-                @Suppress("DEPRECATION")
-                val l = object : PhoneStateListener() {
-                    @Deprecated("Deprecated in Java")
-                    override fun onSignalStrengthsChanged(s: SignalStrength) { cellLevel = s.level; scheduleDevice() }
+            } else main.post {
+                // Before Android 12 the listener binds to the constructing thread's looper: build it on main (the
+                // runtime starts on a background thread). Posted, so a stop() queued after it still undoes it.
+                runCatching {
+                    @Suppress("DEPRECATION")
+                    val l = object : PhoneStateListener() {
+                        @Deprecated("Deprecated in Java")
+                        override fun onSignalStrengthsChanged(s: SignalStrength) { cellLevel = s.level; scheduleDevice() }
+                    }
+                    @Suppress("DEPRECATION") tm.listen(l, PhoneStateListener.LISTEN_SIGNAL_STRENGTHS); signalCallback = l
                 }
-                @Suppress("DEPRECATION") tm.listen(l, PhoneStateListener.LISTEN_SIGNAL_STRENGTHS); signalCallback = l
             }
         }
         scheduleDevice()
@@ -150,11 +154,12 @@ class LinkStatus(private val context: Context, private val session: LinkSession)
         runCatching { context.unregisterReceiver(receiver) }
         runCatching { context.unregisterReceiver(deviceReceiver) }
         runCatching { cm.unregisterNetworkCallback(netCallback) }
-        when (val c = signalCallback) {
-            is TelephonyCallback -> if (Build.VERSION.SDK_INT >= 31) runCatching { tm.unregisterTelephonyCallback(c) }
-            is PhoneStateListener -> @Suppress("DEPRECATION") runCatching { tm.listen(c, PhoneStateListener.LISTEN_NONE) }
+        // SDK check first: on Android 8-11 an `is TelephonyCallback` test throws NoClassDefFoundError.
+        if (Build.VERSION.SDK_INT >= 31) { runCatching { SignalApi31.unregister(tm, signalCallback) }; signalCallback = null }
+        else main.post {
+            (signalCallback as? PhoneStateListener)?.let { @Suppress("DEPRECATION") runCatching { tm.listen(it, PhoneStateListener.LISTEN_NONE) } }
+            signalCallback = null
         }
-        signalCallback = null
         main.removeCallbacks(sendDevice)
         LaptopStatus.clear()
     }
@@ -214,4 +219,9 @@ class LinkStatus(private val context: Context, private val session: LinkSession)
             put("level", JsonPrimitive(pct)); put("charging", JsonPrimitive(charging)); put("plugged", JsonPrimitive(plugged))
         })
     }
+}
+
+@androidx.annotation.RequiresApi(31)
+private object SignalApi31 {
+    fun unregister(tm: android.telephony.TelephonyManager, c: Any?) { (c as? android.telephony.TelephonyCallback)?.let(tm::unregisterTelephonyCallback) }
 }

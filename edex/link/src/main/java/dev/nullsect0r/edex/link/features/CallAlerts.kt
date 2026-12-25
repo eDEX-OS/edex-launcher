@@ -30,7 +30,7 @@ import kotlinx.serialization.json.buildJsonObject
 class CallAlerts(private val context: Context, private val session: LinkSession, private val enabled: () -> Boolean) {
     private val tm = context.getSystemService(TelephonyManager::class.java)
     private val audio = context.getSystemService(AudioManager::class.java)
-    private var callback: Any? = null
+    @Volatile private var callback: Any? = null
     private val prefs = context.getSharedPreferences("edex_link_calls", Context.MODE_PRIVATE)
     private val main = android.os.Handler(android.os.Looper.getMainLooper())
     private var pendingRinging: Runnable? = null
@@ -66,22 +66,28 @@ class CallAlerts(private val context: Context, private val session: LinkSession,
                 override fun onCallStateChanged(state: Int) = report(state)
             }
             tm.registerTelephonyCallback(context.mainExecutor, cb); callback = cb
-        } else {
-            @Suppress("DEPRECATION")
-            val l = object : PhoneStateListener() {
-                @Deprecated("Deprecated in Java")
-                override fun onCallStateChanged(state: Int, phoneNumber: String?) = report(state)
+        } else main.post {
+            // Before Android 12 the listener binds to the constructing thread's looper: build it on main (the
+            // runtime starts on a background thread). Posted, so a stop() queued after it still undoes it.
+            runCatching {
+                @Suppress("DEPRECATION")
+                val l = object : PhoneStateListener() {
+                    @Deprecated("Deprecated in Java")
+                    override fun onCallStateChanged(state: Int, phoneNumber: String?) = report(state)
+                }
+                @Suppress("DEPRECATION") tm.listen(l, PhoneStateListener.LISTEN_CALL_STATE); callback = l
             }
-            @Suppress("DEPRECATION") tm.listen(l, PhoneStateListener.LISTEN_CALL_STATE); callback = l
         }
     }
 
     fun stop() {
-        when (val c = callback) {
-            is TelephonyCallback -> if (Build.VERSION.SDK_INT >= 31) tm.unregisterTelephonyCallback(c)
-            is PhoneStateListener -> @Suppress("DEPRECATION") tm.listen(c, PhoneStateListener.LISTEN_NONE)
+        // The SDK check comes first: on Android 8-11 even an `is TelephonyCallback` test loads a class that
+        // doesn't exist there (NoClassDefFoundError, crashing the launcher whenever the link service stops).
+        if (Build.VERSION.SDK_INT >= 31) { runCatching { Api31.unregister(tm, callback) }; callback = null }
+        else main.post {
+            (callback as? PhoneStateListener)?.let { @Suppress("DEPRECATION") runCatching { tm.listen(it, PhoneStateListener.LISTEN_NONE) } }
+            callback = null
         }
-        callback = null
         if (numberRegistered) runCatching { context.unregisterReceiver(numberReceiver) }
         numberRegistered = false
         pendingRinging?.let { main.removeCallbacks(it) }; pendingRinging = null
@@ -135,4 +141,10 @@ class CallAlerts(private val context: Context, private val session: LinkSession,
         if (state != TelephonyManager.CALL_STATE_RINGING || callback == null) return@post
         if (runCatching { audio.adjustStreamVolume(AudioManager.STREAM_RING, AudioManager.ADJUST_MUTE, 0) }.isSuccess) mutedRing = true
     }
+}
+
+/** Kept out of [CallAlerts]' own bytecode paths that run on Android 8-11. */
+@androidx.annotation.RequiresApi(31)
+private object Api31 {
+    fun unregister(tm: TelephonyManager, c: Any?) { (c as? TelephonyCallback)?.let(tm::unregisterTelephonyCallback) }
 }

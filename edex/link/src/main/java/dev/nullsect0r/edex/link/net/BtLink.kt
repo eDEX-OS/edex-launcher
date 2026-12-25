@@ -35,13 +35,20 @@ object BtLink {
 
     fun available(context: Context): Boolean = permitted(context) && adapter(context)?.isEnabled == true
 
+    /**
+     * The laptop's device, or null for a malformed address (it comes from the QR code / the laptop; the
+     * platform's getRemoteDevice throws on anything else, which crashed the settings page and unpair).
+     */
+    private fun device(context: Context, address: String): BluetoothDevice? =
+        address.uppercase().takeIf { BluetoothAdapter.checkBluetoothAddress(it) }?.let { adapter(context)?.getRemoteDevice(it) }
+
     /** Dials RFCOMM, then L2CAP CoC if the laptop published a PSM, and runs pinned TLS over it. */
     @SuppressLint("MissingPermission")
     fun dial(context: Context, tls: LinkTls, address: String, psmHint: Int = 0): LinkConnection {
         val a = adapter(context) ?: error("no Bluetooth")
         if (!permitted(context)) error("Bluetooth permission missing")
         runCatching { a.cancelDiscovery() }
-        val device = a.getRemoteDevice(address.uppercase())
+        val device = device(context, address) ?: error("bad Bluetooth address")
         val socket: BluetoothSocket = try {
             device.createRfcommSocketToServiceRecord(UUID.fromString(Link.RFCOMM_UUID)).also { it.connect() }
         } catch (e: Exception) {
@@ -88,7 +95,7 @@ object BtLink {
     /** Starts the OS bond (numeric comparison, also shown in eDEX) if not bonded yet. */
     @SuppressLint("MissingPermission")
     fun bond(context: Context, address: String): Boolean {
-        val d = adapter(context)?.getRemoteDevice(address.uppercase()) ?: return false
+        val d = device(context, address) ?: return false
         if (!permitted(context)) return false
         return d.bondState == BluetoothDevice.BOND_BONDED || d.createBond()
     }
@@ -96,11 +103,11 @@ object BtLink {
     /** True when Android already holds a bond with the laptop. */
     @SuppressLint("MissingPermission")
     fun bonded(context: Context, address: String): Boolean = permitted(context) &&
-        adapter(context)?.getRemoteDevice(address.uppercase())?.bondState == BluetoothDevice.BOND_BONDED
+        device(context, address)?.bondState == BluetoothDevice.BOND_BONDED
 
     @SuppressLint("MissingPermission")
     fun unbond(context: Context, address: String) {
-        val d = adapter(context)?.getRemoteDevice(address.uppercase()) ?: return
+        val d = device(context, address) ?: return
         // No public API; removeBond is hidden but widely used. Best effort.
         runCatching { d.javaClass.getMethod("removeBond").invoke(d) }
     }
