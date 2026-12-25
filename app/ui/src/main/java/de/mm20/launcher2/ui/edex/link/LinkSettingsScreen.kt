@@ -504,6 +504,12 @@ fun LinkSettingsScreen() {
                             "Only the apps you turn on here show on the laptop" else "Every app's notifications show on the laptop unless you turn the app off here",
                         onClick = { pickApps = true },
                     )
+                    if (f == LinkFeature.Notifications && on) SwitchPreference(
+                        title = "Include private notifications",
+                        summary = "Also show notifications apps mark as secret, and work-profile notifications, on the laptop",
+                        value = settings.mirrorPrivate.collectAsState().value,
+                        onValueChanged = { settings.setMirrorPrivate(it) },
+                    )
                 }
             }
         }
