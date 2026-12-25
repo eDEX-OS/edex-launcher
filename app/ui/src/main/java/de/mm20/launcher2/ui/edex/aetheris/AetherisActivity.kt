@@ -22,6 +22,8 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawingPadding
 import androidx.compose.foundation.rememberScrollState
@@ -44,6 +46,13 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.liveRegion
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import de.mm20.launcher2.searchactions.SearchActionService
 import de.mm20.launcher2.ui.base.BaseActivity
@@ -130,21 +139,26 @@ class AetherisActivity : BaseActivity() {
 }
 
 @Composable
-private fun SectionLabel(text: String) = Text(text, style = Ae.labelBold, modifier = Modifier.padding(top = 20.dp, bottom = 8.dp))
+private fun SectionLabel(text: String) =
+    Text(text, style = Ae.labelBold, modifier = Modifier.padding(top = 20.dp, bottom = 8.dp).semantics { heading() })
 
+/** [label] is the field's accessible name (the placeholder is only an example and isn't read). */
 @Composable
-private fun AeField(value: String, onChange: (String) -> Unit, placeholder: String) {
+private fun AeField(value: String, onChange: (String) -> Unit, placeholder: String, label: String) {
     Box(Modifier.fillMaxWidth().border(1.dp, Ae.lineStrong).background(Ae.ink2).padding(horizontal = 14.dp, vertical = 12.dp)) {
-        if (value.isEmpty()) Text(placeholder, style = Ae.body.copy(color = Ae.label))
-        BasicTextField(value, onChange, textStyle = Ae.body, singleLine = true, cursorBrush = SolidColor(Ae.accent), modifier = Modifier.fillMaxWidth())
+        if (value.isEmpty()) Text(placeholder, style = Ae.body.copy(color = Ae.label), modifier = Modifier.clearAndSetSemantics {})
+        BasicTextField(value, onChange, textStyle = Ae.body, singleLine = true, cursorBrush = SolidColor(Ae.accent),
+            modifier = Modifier.fillMaxWidth().semantics { contentDescription = label })
     }
 }
 
 @Composable
 private fun AeButton(text: String, enabled: Boolean = true, color: androidx.compose.ui.graphics.Color = Ae.accent, onClick: () -> Unit) {
     Box(
-        Modifier.border(1.dp, if (enabled) color else Ae.line).clickable(enabled = enabled, onClick = onClick)
-            .padding(horizontal = 16.dp, vertical = 12.dp)
+        Modifier.heightIn(min = 48.dp).border(1.dp, if (enabled) color else Ae.line)
+            .clickable(enabled = enabled, role = Role.Button, onClick = onClick)
+            .padding(horizontal = 16.dp, vertical = 12.dp),
+        contentAlignment = Alignment.Center,
     ) { Text(text, style = Ae.control, color = if (enabled) color else Ae.label) }
 }
 
@@ -194,16 +208,19 @@ private fun PairScreen(
         if (signedOut) Text("Aetheris signed this launcher out. Pair again with a new code.",
             style = Ae.small, color = Ae.danger, modifier = Modifier.padding(top = 12.dp))
         SectionLabel("AETHERIS ADDRESS")
-        AeField(server, { server = it }, "aetheris.example.com")
+        AeField(server, { server = it }, "aetheris.example.com", label = "Aetheris address")
         SectionLabel("PAIRING CODE")
-        AeField(code, { code = it }, "ABCD2345")
+        AeField(code, { code = it }, "ABCD2345", label = "Pairing code")
         if (fromLink && server.isNotBlank()) {
             Text("Pair with ${hostOf(server)}?", style = Ae.body, modifier = Modifier.padding(top = 20.dp))
         }
         if (replacing != null) {
             Text("This replaces your pairing with $replacing.", style = Ae.small, color = Ae.danger, modifier = Modifier.padding(top = 8.dp))
         }
-        error?.let { Text(it, style = Ae.small, color = Ae.danger, modifier = Modifier.padding(top = 12.dp)) }
+        error?.let {
+            Text(it, style = Ae.small, color = Ae.danger,
+                modifier = Modifier.padding(top = 12.dp).semantics { liveRegion = LiveRegionMode.Assertive })
+        }
         Row(Modifier.padding(top = 20.dp), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
             AeButton(
                 if (busy) "PAIRING…" else if (replacing != null) "REPLACE PAIRING" else "PAIR",
@@ -219,14 +236,27 @@ private fun StatusScreen(store: AetherisStore, client: AetherisClient, onUnpair:
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     var notifications by remember { mutableStateOf(store.notifications) }
+    var notificationNote by remember { mutableStateOf<String?>(null) }
     var message by remember { mutableStateOf<String?>(null) }
     var confirmUnpair by remember { mutableStateOf(false) }
-    val permission = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) {}
+    val permission = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
+        if (!granted) {
+            notifications = false; store.notifications = false
+            notificationNote = "Allow notifications in system settings."
+        }
+    }
+    val setNotifications: (Boolean) -> Unit = {
+        notifications = it; store.notifications = it; notificationNote = null
+        if (it && Build.VERSION.SDK_INT >= 33) permission.launch(Manifest.permission.POST_NOTIFICATIONS)
+    }
     if (confirmUnpair) AlertDialog(
         onDismissRequest = { confirmUnpair = false },
         containerColor = Ae.ink2,
-        title = { Text("Unpair", style = Ae.title) },
-        text = { Text("The launcher forgets its token. Also remove \"eDEX Launcher\" under Settings → Devices on the Aetheris website.", style = Ae.small) },
+        title = { Text("Unpair from Aetheris?", style = Ae.title) },
+        text = {
+            Text("The launcher stops getting answers and notifications. Also remove eDEX Launcher under " +
+                "Settings → Devices on the Aetheris website.", style = Ae.small)
+        },
         confirmButton = { TextButton({ confirmUnpair = false; onUnpair() }) { Text("UNPAIR", style = Ae.control, color = Ae.danger) } },
         dismissButton = { TextButton({ confirmUnpair = false }) { Text("CANCEL", style = Ae.control, color = Ae.paper) } },
     )
@@ -253,25 +283,38 @@ private fun StatusScreen(store: AetherisStore, client: AetherisClient, onUnpair:
         }
 
         SectionLabel("NOTIFICATIONS")
-        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-            Text("Questions, milestones and messages from Aetheris (off when the Aetheris app already notifies you)",
+        Row(
+            Modifier.fillMaxWidth().heightIn(min = 48.dp)
+                .toggleable(value = notifications, role = Role.Switch, onValueChange = setNotifications),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Text("Questions and updates from Aetheris. Turn this off if the Aetheris app already notifies you.",
                 style = Ae.small, modifier = Modifier.weight(1f).padding(end = 12.dp))
-            Switch(notifications, {
-                notifications = it; store.notifications = it
-                if (it && Build.VERSION.SDK_INT >= 33) permission.launch(Manifest.permission.POST_NOTIFICATIONS)
-            })
+            Switch(notifications, onCheckedChange = null)
+        }
+        notificationNote?.let {
+            Text(it, style = Ae.small, color = Ae.danger,
+                modifier = Modifier.padding(top = 8.dp).semantics { liveRegion = LiveRegionMode.Assertive })
         }
 
         SectionLabel("DEVICE")
         Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-            AeButton("ROTATE TOKEN", color = Ae.paper) {
+            AeButton("RENEW ACCESS KEY", color = Ae.paper) {
                 scope.launch {
-                    message = try { withContext(Dispatchers.IO) { client.rotate(); client.me() }; "Token rotated" } catch (e: Exception) { e.message }
+                    message = try {
+                        withContext(Dispatchers.IO) { client.rotate(); client.me() }; "Done. The launcher has a new access key."
+                    } catch (e: IOException) {
+                        "Couldn't reach Aetheris. Check your connection and try again."
+                    } catch (e: Exception) {
+                        e.message
+                    }
                 }
             }
             AeButton("UNPAIR", color = Ae.danger) { confirmUnpair = true }
         }
-        message?.let { Text(it, style = Ae.monoSmall, modifier = Modifier.padding(top = 10.dp)) }
+        message?.let {
+            Text(it, style = Ae.monoSmall, modifier = Modifier.padding(top = 10.dp).semantics { liveRegion = LiveRegionMode.Polite })
+        }
         Box(Modifier.height(24.dp))
     }
 }

@@ -25,7 +25,11 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
+import androidx.compose.foundation.layout.Box
 import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontFamily
@@ -72,6 +76,7 @@ private fun AssistCardContent(s: AetherisAssist.State) {
                     withStyle(androidx.compose.ui.text.SpanStyle(color = MaterialTheme.colorScheme.onSurface, fontWeight = FontWeight.Bold)) { append("AETHERIS") }
                 },
                 style = meta,
+                modifier = Modifier.clearAndSetSemantics { contentDescription = "Aetheris"; heading() },
             )
             Spacer(Modifier.weight(1f))
             IconButton(onClick = { AetherisAssist.dismiss() }) {
@@ -85,10 +90,13 @@ private fun AssistCardContent(s: AetherisAssist.State) {
                 append(s.query)
             },
             style = androidx.compose.ui.text.TextStyle(fontFamily = Ae.mono, fontSize = 13.sp, lineHeight = 20.sp),
-            color = dim, maxLines = 2, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(end = 12.dp),
+            color = dim, maxLines = 2, overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.padding(end = 12.dp).clearAndSetSemantics { contentDescription = "You asked: " + s.query },
         )
+        val failed = s.status == AetherisAssist.Status.Failed
+        val error = s.error ?: "Something went wrong"
         val body = when {
-            s.status == AetherisAssist.Status.Failed -> "× " + (s.error ?: "Something went wrong")
+            failed -> "× $error"
             s.answer.isNotEmpty() -> s.answer + if (working) " ▍" else ""
             else -> null
         }
@@ -96,16 +104,33 @@ private fun AssistCardContent(s: AetherisAssist.State) {
             Text(
                 body,
                 style = androidx.compose.ui.text.TextStyle(fontFamily = Ae.sans, fontSize = 15.sp, lineHeight = 24.sp),
-                color = if (s.status == AetherisAssist.Status.Failed) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurface,
+                color = if (failed) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurface,
                 maxLines = 8, overflow = TextOverflow.Ellipsis,
-                modifier = Modifier.padding(top = 8.dp, end = 12.dp).semantics { liveRegion = LiveRegionMode.Polite },
+                // The growing answer is no live region (it would be re-read per word); errors interrupt.
+                modifier = Modifier.padding(top = 8.dp, end = 12.dp).clearAndSetSemantics {
+                    if (failed) { contentDescription = error; liveRegion = LiveRegionMode.Assertive }
+                    else contentDescription = s.answer
+                },
             )
         }
+        // One hidden polite announcement per transition: asking, then replied (errors are announced above).
+        val liveStatus = when (s.status) {
+            AetherisAssist.Status.Sending, AetherisAssist.Status.Working -> "Asking Aetheris"
+            AetherisAssist.Status.Answered -> "Aetheris replied"
+            AetherisAssist.Status.Failed -> ""
+        }
+        Box(Modifier.size(1.dp).semantics {
+            liveRegion = LiveRegionMode.Polite
+            if (liveStatus.isNotEmpty()) contentDescription = liveStatus
+        })
         if (working) {
             AeLiveLine(startedAt, glyphColor = primary, wordColor = primary, metaColor = dim, modifier = Modifier.padding(top = 8.dp))
         }
         Row(Modifier.fillMaxWidth().padding(top = 2.dp), horizontalArrangement = Arrangement.End) {
-            TextButton(onClick = { AetherisOpen.open(context, s.thread) }) { Text("Open in app", style = meta, color = primary) }
+            // Without the app both buttons would open the same sheet.
+            if (AetherisOpen.appInstalled(context)) {
+                TextButton(onClick = { AetherisOpen.open(context, s.thread) }) { Text("Open in app", style = meta, color = primary) }
+            }
             TextButton(onClick = { AetherisOpen.openSheet(context, s.thread) }) { Text("Full chat", style = meta, color = primary) }
         }
     }
