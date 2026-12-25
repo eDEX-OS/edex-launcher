@@ -55,11 +55,9 @@ class RelayDialer(private val identity: DeviceIdentity) {
     private val http = OkHttpClient.Builder()
         .connectTimeout(10, TimeUnit.SECONDS)
         .readTimeout(0, TimeUnit.SECONDS)
-        // No WebSocket pings (they were every 30 s: ~2,900 radio wakeups a day on LTE). A held relay link carries
-        // the session keepalive instead, capped at RelayPolicy.KEEPALIVE_S while the relay is open and sent by
-        // both sides, so each leg through the proxy sees a frame inside its idle timeout, and the session's
-        // dead-link timer notices a dead socket. The other relay sockets (register, a look) live seconds.
-        .pingInterval(0, TimeUnit.SECONDS)
+        // WebSocket pings at RelayPolicy.WS_PING_S (60 s, under the proxy's 90 s idle cut); RelayPolicy.WS_PING_ENABLED
+        // switches them off later. Only a held relay link lives long enough to ping: register / a look last seconds.
+        .pingInterval(RelayPolicy.wsPingS(), TimeUnit.SECONDS)
         .build()
 
     /**

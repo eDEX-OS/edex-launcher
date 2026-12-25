@@ -4,23 +4,17 @@
 // socket is worth holding (PLAN §3.7), and which LAN announcements to trust (§6.1).
 package dev.nullsect0r.edex.link.net
 
-/**
- * Adaptive keepalive: 25 s while the phone is in use or data moved recently, 240 s otherwise; while the relay
- * link is open, never longer than [RelayPolicy.KEEPALIVE_S] (the reverse proxy in front of the relay cuts a
- * silent WebSocket).
- */
+/** Adaptive keepalive: 25 s while the phone is in use or data moved recently, 240 s otherwise. */
 object KeepalivePolicy {
     const val ACTIVE_S = 25L
     const val IDLE_S = 240L
     /** A feature message keeps the short interval for this long. */
     const val RECENT_MS = 120_000L
 
-    data class Inputs(val screenOn: Boolean, val transferRunning: Boolean, val lastFeatureMs: Long, val relayOpen: Boolean = false)
+    data class Inputs(val screenOn: Boolean, val transferRunning: Boolean, val lastFeatureMs: Long)
 
-    fun intervalS(i: Inputs, nowMs: Long): Long {
-        val base = if (i.screenOn || i.transferRunning || recent(i.lastFeatureMs, nowMs)) ACTIVE_S else IDLE_S
-        return if (i.relayOpen) minOf(base, RelayPolicy.KEEPALIVE_S) else base
-    }
+    fun intervalS(i: Inputs, nowMs: Long): Long =
+        if (i.screenOn || i.transferRunning || recent(i.lastFeatureMs, nowMs)) ACTIVE_S else IDLE_S
 
     private fun recent(lastFeatureMs: Long, nowMs: Long) = lastFeatureMs > 0 && nowMs - lastFeatureMs < RECENT_MS
 
@@ -149,12 +143,21 @@ object RelayPolicy {
     const val PROXY_IDLE_S = 90L
 
     /**
-     * Longest session keepalive while the relay link is open: both sides ping at this interval (the laptop
-     * follows link.policy per link, §5.4 v1.2), so both WebSocket legs through the proxy see a frame well
-     * inside [PROXY_IDLE_S]. The only knob to change if the proxy timeout changes (600 s → [KeepalivePolicy.IDLE_S]).
-     * There is no separate WebSocket ping: these frames are the traffic (RelayDialer).
+     * OkHttp WebSocket ping on the phone's relay sockets (was 30 s, ~2,900 radio wakeups a day on LTE while the
+     * relay link is held). 60 s keeps the phone's leg inside [PROXY_IDLE_S] even when the session keepalive is
+     * at its idle 240 s. If the proxy timeout goes to 600 s: 240 s (or switch the ping off, below).
      */
-    const val KEEPALIVE_S = 60L
+    const val WS_PING_S = 60L
+
+    /**
+     * SWITCH: OkHttp WebSocket pings on (true) or off. Planned off once the relay epoch bug is fixed and the
+     * proxy idle timeout is 600 s, so the session keepalive (25 / 240 s) alone keeps the socket alive and the
+     * session's dead-link timer notices a dead one. Not yet: keep true.
+     */
+    const val WS_PING_ENABLED = true
+
+    /** The OkHttp ping interval in seconds (0 = off). */
+    fun wsPingS(): Long = if (WS_PING_ENABLED) WS_PING_S else 0L
 
     /** Unlocks and network changes (Tailscale reconnects count) look at the relay at most this often. */
     const val DEBOUNCE_MS = 3 * 60_000L

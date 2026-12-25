@@ -292,12 +292,11 @@ class LinkManager(
         RelayCheckWorker.schedule(context, RelayPolicy.periodicMinutes(charging, session.openLinks().isNotEmpty()))
     }
 
-    private fun policyInputs() = KeepalivePolicy.Inputs(screenOn, runCatching { transferActive() }.getOrDefault(false), session.lastFeatureMs,
-        relayOpen = session.has("relay"))
+    private fun policyInputs() = KeepalivePolicy.Inputs(screenOn, runCatching { transferActive() }.getOrDefault(false), session.lastFeatureMs)
 
     /**
      * Pings on the current interval and re-evaluates it on every event (screen, transfer, feature message):
-     * 25 s while active, 240 s idle (at most RelayPolicy.KEEPALIVE_S while the relay is open); each change is sent to the laptop as link.policy. Also runs the p2p
+     * 25 s while active, 240 s idle; each change is sent to the laptop as link.policy. Also runs the p2p
      * idle timer while a group or hotspot is up.
      */
     private suspend fun keepaliveLoop() {
