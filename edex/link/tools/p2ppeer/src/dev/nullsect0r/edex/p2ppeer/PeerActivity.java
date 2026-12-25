@@ -5,6 +5,7 @@
 //    phone's TLS + hello run end to end against FakeLaptop over the real p2p interface.
 // am start -n dev.nullsect0r.edex.p2ppeer/.PeerActivity --es ssid DIRECT-fk-eDEX --es pass fakepass123
 //   --ei port 47820 [--es upstream 10.0.2.2] [--ez group false]  (group false: only bridge, e.g. on the phone's hotspot)
+//   [--ez discover true]  (only scan for peers and log them)
 // Logs to logcat tag P2pPeer.
 package dev.nullsect0r.edex.p2ppeer;
 
@@ -49,10 +50,11 @@ public class PeerActivity extends Activity {
         String upstream = getIntent().getStringExtra("upstream");
         if (upstream == null) upstream = "10.0.2.2";
         boolean group = getIntent().getBooleanExtra("group", true);
-        startBridge(port, upstream);
-        if (!group) return;
         mgr = getSystemService(WifiP2pManager.class);
         ch = mgr.initialize(this, getMainLooper(), () -> log("channel disconnected"));
+        if (getIntent().getBooleanExtra("discover", false)) { discover(); return; }
+        startBridge(port, upstream);
+        if (!group) return;
         mgr.removeGroup(ch, null);
         main.postDelayed(() -> createGroup(ssid == null ? "DIRECT-fk-eDEX" : ssid, pass == null ? "fakepass123" : pass), 1500);
     }
@@ -65,6 +67,21 @@ public class PeerActivity extends Activity {
             @Override public void onSuccess() { log("createGroup accepted"); main.postDelayed(PeerActivity.this::report, 2000); }
             @Override public void onFailure(int r) { log("createGroup FAILED reason=" + r); }
         });
+    }
+
+    /** --ez discover true: only scan for Wi-Fi Direct peers every 15 s and log them (is anyone on the medium?). */
+    @SuppressWarnings("MissingPermission")
+    void discover() {
+        mgr.discoverPeers(ch, new WifiP2pManager.ActionListener() {
+            @Override public void onSuccess() { log("discoverPeers started"); }
+            @Override public void onFailure(int r) { log("discoverPeers FAILED reason=" + r); }
+        });
+        main.postDelayed(() -> mgr.requestPeers(ch, peers -> {
+            log("PEERS " + peers.getDeviceList().size());
+            for (android.net.wifi.p2p.WifiP2pDevice d : peers.getDeviceList())
+                log("PEER name=" + d.deviceName + " addr=" + d.deviceAddress + " status=" + d.status + " go=" + d.isGroupOwner());
+            discover();
+        }), 15_000);
     }
 
     @SuppressWarnings("MissingPermission")
