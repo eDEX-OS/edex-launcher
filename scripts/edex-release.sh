@@ -192,7 +192,7 @@ else
     | sed -nE 's/^[[:space:]]*SHA256: ([0-9A-F:]+).*/\1/p' | head -1 | tr -d : | tr 'A-F' 'a-f')
   [ -n "$apk_sha" ] && [ "$apk_sha" = "$key_sha" ] || die "APK signer ($apk_sha) is not the upload key ($key_sha)"
   ok "signed with the upload key ($apk_sha)"
-  badging=$("$AAPT2" dump badging "$BUILT_APK" | head -1)
+  badging=$("$AAPT2" dump badging "$BUILT_APK" | sed -n 1p)  # sed drains the pipe: head -1 made aapt2 die of SIGPIPE under pipefail
   info "$badging"
   [[ $badging == *"name='$PACKAGE'"* ]] || die "package is not $PACKAGE"
   [[ $badging == *"versionCode='$CODE'"* ]] || die "APK versionCode doesn't match $CODE"
