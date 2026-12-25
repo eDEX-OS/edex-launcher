@@ -192,19 +192,21 @@ class RelayDialer(private val identity: DeviceIdentity) {
      * §10.4 as clarified in v1.1). Each epoch carries exactly one TLS connection: when the relay announces
      * the peer left or a new epoch, this link closes and the manager dials a fresh one (new TLS).
      */
-    private fun Socketish.tlsWhenPresent(tls: LinkTls, waitS: Long): LinkConnection {
+    private fun Socketish.tlsWhenPresent(tls: LinkTls, waitS: Long, giveUpIfAbsent: Boolean = false): LinkConnection {
         val deadline = System.currentTimeMillis() + waitS * 1000
         var epoch: Long?
         while (true) {
             val p = await("peer", ((deadline - System.currentTimeMillis()) / 1000).coerceAtLeast(1))
             if (p["present"]?.jsonPrimitive?.content == "true") { epoch = p["epoch"]?.jsonPrimitive?.content?.toLongOrNull(); break }
+            if (giveUpIfAbsent) throw IOException("relay: laptop absent")
         }
         val es = EngineStream(tls.engine(), input, output)
         es.handshake()
         val conn = LinkConnection("relay", es.input, es.output, Closeable { es.close(); close() })
         Thread({
+            // Wakes on a control message; the timeout only notices a link closed from the other side.
             while (!conn.isClosed) {
-                val m = control.poll(1, TimeUnit.SECONDS) ?: continue
+                val m = control.poll(30, TimeUnit.SECONDS) ?: continue
                 val t = m["t"]?.jsonPrimitive?.content
                 val left = t == "peer" && (m["present"]?.jsonPrimitive?.content != "true" ||
                     m["epoch"]?.jsonPrimitive?.content?.toLongOrNull() != epoch)
@@ -245,12 +247,13 @@ class RelayDialer(private val identity: DeviceIdentity) {
     }
 
     /** A session link through the relay (§10.3). Waits up to [waitS] for the laptop. */
-    fun connect(url: String, tls: LinkTls, pairId: String, waitS: Long): LinkConnection {
+    /** [giveUpIfAbsent]: throw as soon as the relay reports the laptop absent instead of waiting [waitS]. */
+    fun connect(url: String, tls: LinkTls, pairId: String, waitS: Long, giveUpIfAbsent: Boolean = false): LinkConnection {
         val s = open(url)
         try {
             s.authenticate()
             s.sendJson(buildJsonObject { put("t", JsonPrimitive("join")); put("pair_id", JsonPrimitive(pairId)) })
-            return s.tlsWhenPresent(tls, waitS)
+            return s.tlsWhenPresent(tls, waitS, giveUpIfAbsent)
         } catch (e: Exception) { s.close(); throw e }
     }
 

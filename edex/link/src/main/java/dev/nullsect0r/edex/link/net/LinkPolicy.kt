@@ -120,6 +120,40 @@ object RelayPolicy {
     /** Delay before the [step]th re-check after all links dropped (0-based), or null when done. */
     fun noLinkRetryMs(step: Int): Long? = NO_LINK_RETRY_S.getOrNull(step)?.times(1000)
     const val PERIODIC_MINUTES = 15L
+
+    /** Unlocks and network changes (Tailscale reconnects count) look at the relay at most this often. */
+    const val DEBOUNCE_MS = 3 * 60_000L
+
+    /** True when [trigger] comes too soon after the last check ([lastCheckMs], 0: never) to be worth one. */
+    fun debounced(trigger: Trigger, lastCheckMs: Long, nowMs: Long): Boolean =
+        (trigger == Trigger.Unlock || trigger == Trigger.Network) && lastCheckMs > 0 && nowMs - lastCheckMs in 0 until DEBOUNCE_MS
+}
+
+/**
+ * Which direct links are worth a dial attempt right now (battery: every failed dial wakes a radio). The relay has
+ * its own [RelayPolicy].
+ */
+object DialPolicy {
+    /** Without a sighting, Bluetooth is dialled at most this often (the laptop may not advertise over BLE). */
+    const val BLIND_BT_INTERVAL_MS = 10 * 60_000L
+
+    /**
+     * LAN only with a local network (Wi-Fi or Ethernet) up; otherwise the SYNs leave over cellular. When the
+     * local network can't be watched ([watched] false), dial anyway.
+     */
+    fun dialLan(watched: Boolean, localNetUp: Boolean): Boolean = !watched || localNetUp
+
+    /**
+     * Bluetooth: when the laptop was seen over BLE / by the companion service recently; when there is no BLE
+     * scan to tell ([scanning] false), whenever LAN is down (as before); otherwise, with LAN down, once every
+     * [BLIND_BT_INTERVAL_MS] in case the laptop is in range but not advertising.
+     */
+    fun dialBt(seenRecently: Boolean, scanning: Boolean, lanUp: Boolean, lastBlindMs: Long, nowMs: Long): Boolean = when {
+        seenRecently -> true
+        lanUp -> false
+        !scanning -> true
+        else -> lastBlindMs == 0L || nowMs - lastBlindMs >= BLIND_BT_INTERVAL_MS
+    }
 }
 
 /** mDNS (§6.1): which announcements to dial, and which hosts to keep. */

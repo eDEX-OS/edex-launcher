@@ -40,6 +40,8 @@ class LinkSession(
     private val onActivity: () -> Unit = {},
     /** True while a transfer wants the relay kept even after link.use moved away from it. */
     private val keepRelay: () -> Boolean = { false },
+    /** The laptop pinged (the CPU is awake anyway: a good moment to re-check timers). */
+    private val onPing: () -> Unit = {},
 ) {
     private val links = ConcurrentHashMap<String, LinkConnection>()
     @Volatile var active: LinkConnection? = null; private set
@@ -48,7 +50,7 @@ class LinkSession(
     private val writer = Executors.newSingleThreadExecutor { Thread(it, "edex-link-writer").apply { isDaemon = true } }
 
     private fun write(conn: LinkConnection, env: Envelope) {
-        writer.execute { runCatching { conn.send(env) }.onFailure { conn.close() } }
+        runCatching { writer.execute { runCatching { conn.send(env) }.onFailure { conn.close() } } }
     }
     private var ackTask: ScheduledFuture<*>? = null
     private val lock = Any()
@@ -148,7 +150,7 @@ class LinkSession(
             return
         }
         when (env.t) {
-            "ping" -> sendControl("pong", env.b, conn)
+            "ping" -> { sendControl("pong", env.b, conn); runCatching { onPing() } }
             "session.reset" -> env.b["session"]?.jsonPrimitive?.content?.let { store.resetSession(it); onReset() }
             "link.use" -> env.b["link"]?.jsonPrimitive?.content?.let { l ->
                 links[l]?.takeIf { !it.isClosed }?.let { new ->
@@ -193,7 +195,7 @@ class LinkSession(
     private fun scheduleAck() {
         synchronized(lock) {
             if (ackTask?.isDone == false) return
-            ackTask = timer.schedule({ sendControl("ack", JsonObject(emptyMap())) }, 200, TimeUnit.MILLISECONDS)
+            ackTask = runCatching { timer.schedule({ sendControl("ack", JsonObject(emptyMap())) }, 200, TimeUnit.MILLISECONDS) }.getOrNull()
         }
     }
 
@@ -210,13 +212,14 @@ class LinkSession(
      */
     fun send(t: String, b: JsonObject) {
         if (t in DROP_WHEN_OFFLINE && active.let { it == null || it.isClosed }) return
-        // Status updates (battery, signal) don't make the phone "in use" for the keepalive policy.
-        if (!t.startsWith("status.")) markFeature()
-        writer.execute {
+        // What the phone sends by itself (notifications, texts, battery, media state) doesn't make it "in use"
+        // for the keepalive policy: with the screen off that would hold the 25 s interval most of the day.
+        // Messages from the laptop (someone at the laptop using the link) still do (handleReliable).
+        runCatching { writer.execute {
             val seq = runCatching { store.enqueue(t, b.toString()) }.getOrElse { Log.w("EdexLink", "outbox: dropped $t (${it.message})"); return@execute }
             synchronized(lock) { ackTask?.cancel(false) }
             active?.let { conn -> runCatching { conn.send(Envelope(t, seq, store.state()?.lastRx ?: 0, b)) }.onFailure { conn.close() } }
-        }
+        } }.onFailure { Log.d("EdexLink", "send $t after stop: dropped") }
     }
 
     /** Keepalive tick: pings each link and closes the dead ones (no frames for 2 intervals + 5 s). */
@@ -256,6 +259,13 @@ class LinkSession(
     fun link(name: String): LinkConnection? = links[name]?.takeIf { !it.isClosed }
 
     fun closeAll() { links.values.forEach { it.close() }; links.clear(); active = null }
+
+    /** The session is done (the runtime stopped): end its threads. Sends after this are dropped. */
+    fun shutdown() {
+        synchronized(lock) { ackTask?.cancel(false) }
+        timer.shutdownNow()
+        writer.shutdown()
+    }
 
     companion object {
         /**

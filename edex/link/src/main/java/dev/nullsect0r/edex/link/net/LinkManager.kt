@@ -25,6 +25,7 @@ import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withTimeoutOrNull
@@ -74,6 +75,14 @@ class LinkManager(
     /** After every link dropped: the next relay re-check (0: none) and how many were done (RelayPolicy). */
     @Volatile private var noLinkRetryAt = 0L
     @Volatile private var noLinkStep = 0
+    /** Relay checks the loop has finished (or skipped), for the worker that waits on its own. */
+    private val relayChecks = MutableStateFlow(0L)
+    /** When the relay was last looked at (unlock / network triggers within [RelayPolicy.DEBOUNCE_MS] are dropped). */
+    @Volatile private var lastRelayCheckMs = 0L
+    /** Whether the local-network callback is registered (if not, LAN is dialled without knowing). */
+    @Volatile private var localWatched = false
+    /** Last Bluetooth dial while the laptop wasn't seen over BLE (DialPolicy). */
+    @Volatile private var lastBlindBtMs = 0L
     /** link.* control frames, handled one at a time in arrival order (an offer and a close mustn't swap). */
     private val controls = Channel<Envelope>(64)
 
@@ -92,6 +101,9 @@ class LinkManager(
         features = features,
         onReset = onReset,
         onActivity = { policyWake.trySend(Unit) },
+        // The laptop's ping wakes the CPU; re-check the keepalive with the wall clock then (our own timers pause
+        // in deep sleep, so a 2-minute "recent activity" window could otherwise hold 25 s for much longer).
+        onPing = { policyWake.trySend(Unit) },
         keepRelay = { bulkWantsRelay() },
     )
 
@@ -102,6 +114,9 @@ class LinkManager(
         if (hadLinks && !has) { noLinkStep = 0; noLinkRetryAt = 0; relayTrigger.compareAndSet(null, RelayPolicy.Trigger.NoLink) }
         if (has) noLinkRetryAt = 0
         hadLinks = has
+        // mDNS only while there's no LAN link: an active discovery can hold the Wi-Fi multicast lock.
+        val lanUp = session.has("lan")
+        if (lanUp != mdnsPaused) { mdnsPaused = lanUp; scope.launch { if (lanUp) stopMdns() else startMdns() } }
         publish(); wake.trySend(Unit); policyWake.trySend(Unit)
         runCatching { onLinks() }
     }
@@ -209,9 +224,11 @@ class LinkManager(
         }
     }
 
+    @Volatile private var mdnsPaused = false
+
     private fun localChanged() {
         mdnsHosts.value = emptyList()
-        scope.launch { stopMdns(); startMdns() }
+        scope.launch { stopMdns(); if (!mdnsPaused) startMdns() }
         wake.trySend(Unit)
     }
 
@@ -220,11 +237,11 @@ class LinkManager(
     fun start() {
         val cm = context.getSystemService(ConnectivityManager::class.java)
         runCatching { cm.registerDefaultNetworkCallback(netCallback) }
-        runCatching {
+        localWatched = runCatching {
             cm.registerNetworkCallback(android.net.NetworkRequest.Builder()
                 .addTransportType(NetworkCapabilities.TRANSPORT_WIFI).addTransportType(NetworkCapabilities.TRANSPORT_ETHERNET)
                 .addCapability(NetworkCapabilities.NET_CAPABILITY_NOT_VPN).build(), localCallback)
-        }
+        }.isSuccess
         startMdns()
         BlePresence.onSeen = { wake.trySend(Unit) }
         BlePresence.start(context)
@@ -299,6 +316,7 @@ class LinkManager(
         // The idle timer dies with the scope: drop a group / hotspot now rather than leave it up.
         runCatching { p2p.shutdownNow() }
         session.closeAll()
+        session.shutdown()
         scope.cancel()
     }
 
@@ -373,12 +391,15 @@ class LinkManager(
             val activeRank = session.active?.let { rank[it.link] } ?: 99
             var added = false
             // LAN first, then tailnet, then the relay; only links better than the active one.
-            if (activeRank > 0 && "lan" !in off && !session.has("lan")) added = tryTcp(tls, lan)
+            if (activeRank > 0 && "lan" !in off && !session.has("lan") && DialPolicy.dialLan(localWatched, localNet != null)) added = tryTcp(tls, lan)
             // Bluetooth rides along with LAN as hot standby (or carries the session alone): dialled when the
             // laptop was seen over BLE in the last 10 min, or when there is no LAN link.
             val bt = btAddress(peer)
-            val seenRecently = System.currentTimeMillis() - BlePresence.lastSeen < 600_000
-            if ("bt" !in off && bt != null && !session.has("bt") && BtLink.available(context) && (seenRecently || !session.has("lan"))) {
+            val nowMs = System.currentTimeMillis()
+            val seenRecently = nowMs - BlePresence.lastSeen < 600_000
+            if ("bt" !in off && bt != null && !session.has("bt") && BtLink.available(context) &&
+                DialPolicy.dialBt(seenRecently, BlePresence.scanning, session.has("lan"), lastBlindBtMs, nowMs)) {
+                if (!seenRecently) lastBlindBtMs = nowMs
                 _state.value = LinkState.Connecting("bt")
                 val ok = runCatching { session.attach(BtLink.dial(context, tls, bt.first, bt.second)); true }
                     .onFailure { Log.d("EdexLink", "bt: ${it.message}") }.getOrDefault(false)
@@ -386,7 +407,8 @@ class LinkManager(
             } else if (session.has("bt") && session.has("lan") && !seenRecently && BlePresence.lastSeen > 0) {
                 session.closeLink("bt") // no BLE sighting for 10 min: drop the standby to save power
             }
-            if (!added && activeRank > 1 && "tailnet" !in off && !session.has("tailnet") && (tail.isNotEmpty() && (vpnUp() || !session.has("lan"))))
+            // Tailscale addresses are reachable only through the VPN: without it the SYNs just wake the radio.
+            if (!added && activeRank > 1 && "tailnet" !in off && !session.has("tailnet") && tail.isNotEmpty() && vpnUp())
                 added = tryTcp(tls, tail)
             // The relay: held only while useful (RelayPolicy). Let go once something else is up and no transfer
             // needs it; otherwise look at it only on a trigger (start, unlock, network change, 15-min worker,
@@ -402,11 +424,14 @@ class LinkManager(
             if (trigger != null && (!added || trigger == RelayPolicy.Trigger.Bulk)) {
                 relayTrigger.compareAndSet(trigger, null)
                 val now = session.openLinks() - "relay"
-                if (relayUrl != null && RelayPolicy.shouldCheck(trigger, now, session.has("relay"), "relay" !in off)) {
+                if (relayUrl != null && RelayPolicy.shouldCheck(trigger, now, session.has("relay"), "relay" !in off) &&
+                    !RelayPolicy.debounced(trigger, lastRelayCheckMs, System.currentTimeMillis())) {
+                    lastRelayCheckMs = System.currentTimeMillis()
                     added = checkRelay(trigger, tls, peer, relayUrl) || added
                     if (trigger == RelayPolicy.Trigger.NoLink && session.openLinks().isEmpty())
                         RelayPolicy.noLinkRetryMs(noLinkStep)?.let { noLinkStep++; noLinkRetryAt = System.currentTimeMillis() + it }
                 }
+                relayChecks.value++
             }
             publish()
             if (added) backoff = 1000L
@@ -430,7 +455,10 @@ class LinkManager(
             // The relay activates a pair only when both sides registered; join before that fails.
             if (!peer.relayRegistered) { if (relay.register(relayUrl, peer.pairId, peer.fp)) store.setRelayRegistered(true) else error("relay pair not active yet") }
             // Returns only when the laptop is present (TLS ran); otherwise times out: laptop not on the relay.
-            val conn = relay.connect(relayUrl, tls, peer.pairId, waitS = RelayPolicy.CHECK_WAIT_S)
+            // A look, not a hold: when the relay says the laptop isn't there, close at once instead of waiting
+            // (the no-link re-checks and the next trigger cover a laptop that joins later). A big transfer waits.
+            val conn = relay.connect(relayUrl, tls, peer.pairId, waitS = RelayPolicy.CHECK_WAIT_S,
+                giveUpIfAbsent = trigger != RelayPolicy.Trigger.Bulk)
             if (!RelayPolicy.keepAfterCheck(true, session.openLinks() - "relay", bulkWantsRelay())) {
                 Log.d("EdexLink", "relay: laptop present but not needed"); conn.close(); return@runCatching false
             }
@@ -453,14 +481,30 @@ class LinkManager(
         return false
     }
 
-    /** Unpair: tell the laptop (reliable), drop the relay registration and every local trace. */
-    suspend fun forget(notifyLaptop: Boolean = true) {
+    /** Suspends until the loop has finished a relay check requested after this call (or skipped it). */
+    suspend fun awaitRelayCheck() {
+        val before = relayChecks.value
+        relayChecks.first { it > before }
+    }
+
+    /**
+     * Unpair: tell the laptop (reliable), drop the relay registration and every local trace. With no link up,
+     * waits up to [reachMs] for one (the loop dials, and looks at the relay) so pair.revoke has a way out.
+     */
+    suspend fun forget(notifyLaptop: Boolean = true, reachMs: Long = 0) {
         val peer = store.peer.value
-        if (notifyLaptop) runCatching { session.send("pair.revoke", JsonObject(emptyMap())); delay(800) }
+        if (notifyLaptop && peer != null) {
+            if (session.active.let { it == null || it.isClosed } && reachMs > 0) {
+                requestRelayCheck(RelayPolicy.Trigger.Start)
+                withTimeoutOrNull(reachMs) { while (session.active.let { it == null || it.isClosed }) delay(250) }
+            }
+            if (session.active.let { it != null && !it.isClosed }) runCatching { session.send("pair.revoke", JsonObject(emptyMap())); delay(800) }
+            else Log.i("EdexLink", "unpair: laptop not reachable, it keeps the pairing until removed there")
+        }
         if (peer?.relay != null && peer.relayRegistered) runCatching { relay.unregister(peer.relay, peer.pairId) }
         runCatching { p2p.shutdown() }
         session.closeAll()
-        peer?.let { p -> btAddress(p)?.let { BtLink.unbond(context, it.first) } }
+        peer?.let { p -> btAddress(p)?.let { runCatching { BtLink.unbond(context, it.first) } } }
         runCatching { p2pRadio.leaveGroup() } // any group this app still holds
         RelayCheckWorker.cancel(context)
         store.clear()
