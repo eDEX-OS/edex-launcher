@@ -29,6 +29,8 @@ data class EdexChrome(
     val scanlines: Boolean = false,
     val glow: Float = 0f,
     val hud: Boolean = false,
+    /** No motion: the eDEX live background holds a still frame. */
+    val still: Boolean = false,
 ) {
     val isEmpty get() = !brackets && !scanlines && !hud
 }
@@ -186,6 +188,7 @@ val EdexLook.chrome: EdexChrome
     get() = when (this) {
         EdexLook.Hybrid -> EdexChrome(brackets = true, glow = 0.35f)
         EdexLook.Classic -> EdexChrome(brackets = true, scanlines = true, glow = 0.8f, hud = true)
+        EdexLook.Minimal -> EdexChrome(still = true) // "Minimal has no animations/blur"
         else -> EdexChrome()
     }
 

@@ -2,6 +2,9 @@
 // eDEX Launcher: Settings → Appearance → Look.
 package de.mm20.launcher2.ui.edex
 
+import android.os.Build
+import android.view.accessibility.AccessibilityManager
+import androidx.compose.foundation.layout.Box
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
@@ -17,7 +20,12 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.liveRegion
+import androidx.compose.ui.semantics.semantics
 import de.mm20.launcher2.preferences.edex.EdexLook
 import de.mm20.launcher2.preferences.edex.EdexLookSettings
 import de.mm20.launcher2.ui.R
@@ -60,13 +68,27 @@ fun EdexLookPreferences() {
             onClick = { confirm = true },
         )
     }
+    val context = LocalContext.current
     undo?.let { u ->
-        Preference(
-            title = stringResource(R.string.edex_look_undo),
-            summary = stringResource(R.string.edex_look_undo_summary),
-            onClick = { u(); undo = null },
-        )
-        LaunchedEffect(u) { delay(15_000); if (undo === u) undo = null }
+        // Live region: TalkBack announces the Undo row when it appears.
+        Box(Modifier.semantics { liveRegion = LiveRegionMode.Polite }) {
+            Preference(
+                title = stringResource(R.string.edex_look_undo),
+                summary = stringResource(R.string.edex_look_undo_summary),
+                onClick = { u(); undo = null },
+            )
+        }
+        LaunchedEffect(u) {
+            // Honour the user's "Time to take action" accessibility setting.
+            val timeout = if (Build.VERSION.SDK_INT >= 29) {
+                context.getSystemService(AccessibilityManager::class.java)?.getRecommendedTimeoutMillis(
+                    UNDO_TIMEOUT_MS,
+                    AccessibilityManager.FLAG_CONTENT_CONTROLS or AccessibilityManager.FLAG_CONTENT_TEXT,
+                ) ?: UNDO_TIMEOUT_MS
+            } else UNDO_TIMEOUT_MS
+            delay(timeout.toLong())
+            if (undo === u) undo = null
+        }
     }
     if (confirm) {
         AlertDialog(
@@ -84,3 +106,5 @@ fun EdexLookPreferences() {
         )
     }
 }
+
+private const val UNDO_TIMEOUT_MS = 15_000

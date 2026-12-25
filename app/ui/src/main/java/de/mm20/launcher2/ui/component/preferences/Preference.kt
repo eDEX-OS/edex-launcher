@@ -26,17 +26,40 @@ fun Preference(
     title: @Composable (() -> Unit),
     summary: @Composable (() -> Unit)? = null,
     icon: @Composable (() -> Unit)? = null,
-    onClick: () -> Unit = {},
+    onClick: (() -> Unit)? = null,
     controls: @Composable (() -> Unit)? = null,
     enabled: Boolean = true,
     containerColor: Color = MaterialTheme.colorScheme.surfaceBright,
+) {
+    PreferenceLayout(
+        title = title,
+        summary = summary,
+        icon = icon,
+        // No click action (and no "double-tap to activate" hint) for purely informational rows.
+        interaction = if (onClick != null) Modifier.clickable(enabled = enabled, onClick = onClick) else Modifier,
+        controls = controls,
+        enabled = enabled,
+        containerColor = containerColor,
+    )
+}
+
+/** Preference row whose click/toggle/select behaviour (and its semantics) is supplied by [interaction]. */
+@Composable
+internal fun PreferenceLayout(
+    title: @Composable (() -> Unit),
+    summary: @Composable (() -> Unit)?,
+    icon: @Composable (() -> Unit)?,
+    interaction: Modifier,
+    controls: @Composable (() -> Unit)?,
+    enabled: Boolean,
+    containerColor: Color,
 ) {
     Row(
         verticalAlignment = Alignment.CenterVertically,
         modifier = Modifier
             .fillMaxWidth()
             .clip(MaterialTheme.shapes.extraSmall)
-            .clickable(enabled = enabled, onClick = onClick)
+            .then(interaction)
             .background(containerColor)
             .padding(
                 start = if (icon != null) 8.dp else 16.dp,
@@ -89,7 +112,7 @@ fun Preference(
     icon: @Composable (() -> Unit),
     iconPadding: Boolean = true,
     summary: String? = null,
-    onClick: () -> Unit = {},
+    onClick: (() -> Unit)? = null,
     controls: @Composable (() -> Unit)? = null,
     enabled: Boolean = true,
     containerColor: Color = MaterialTheme.colorScheme.surfaceBright,
@@ -118,7 +141,7 @@ fun Preference(
     @DrawableRes icon: Int? = null,
     iconPadding: Boolean = icon != null,
     summary: String? = null,
-    onClick: () -> Unit = {},
+    onClick: (() -> Unit)? = null,
     controls: @Composable (() -> Unit)? = null,
     enabled: Boolean = true,
     containerColor: Color = MaterialTheme.colorScheme.surfaceBright,

@@ -61,11 +61,13 @@ private class RoundedCornerShapeConverter(
 ) : TwoWayConverter<CornerBasedShape, AnimationVector4D> {
     override val convertFromVector: (AnimationVector4D) -> CornerBasedShape
         get() = {
+            // The default spring overshoots; a corner that animates towards 0 would go negative and
+            // CornerSize(px) throws "Corner size in Px can't be negative" (upstream #2066).
             RoundedCornerShape(
-                topStart = it.v1,
-                topEnd = it.v2,
-                bottomEnd = it.v3,
-                bottomStart = it.v4
+                topStart = it.v1.coerceAtLeast(0f),
+                topEnd = it.v2.coerceAtLeast(0f),
+                bottomEnd = it.v3.coerceAtLeast(0f),
+                bottomStart = it.v4.coerceAtLeast(0f)
             )
         }
     override val convertToVector: (CornerBasedShape) -> AnimationVector4D
@@ -85,11 +87,13 @@ private class CutCornerShapeConverter(
 ) : TwoWayConverter<CornerBasedShape, AnimationVector4D> {
     override val convertFromVector: (AnimationVector4D) -> CornerBasedShape
         get() = {
+            // The default spring overshoots; a corner that animates towards 0 would go negative and
+            // CornerSize(px) throws "Corner size in Px can't be negative" (upstream #2066).
             CutCornerShape(
-                topStart = it.v1,
-                topEnd = it.v2,
-                bottomEnd = it.v3,
-                bottomStart = it.v4
+                topStart = it.v1.coerceAtLeast(0f),
+                topEnd = it.v2.coerceAtLeast(0f),
+                bottomEnd = it.v3.coerceAtLeast(0f),
+                bottomStart = it.v4.coerceAtLeast(0f)
             )
         }
     override val convertToVector: (CornerBasedShape) -> AnimationVector4D
