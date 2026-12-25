@@ -39,8 +39,9 @@ jobs:
       - uses: gradle/actions/setup-gradle@v4
         with:
           cache-read-only: ${{ github.ref != 'refs/heads/main' }}
-      - name: Unit tests (eDEX Link protocol vectors and pairing links, Aetheris)
-        run: ./gradlew :edex:link:testDebugUnitTest :edex:aetheris:testDebugUnitTest
+      # eDEX Link (protocol vectors, pairing links), Aetheris, wallpaper (NO-SOURCE until it has tests).
+      - name: Unit tests (eDEX modules)
+        run: ./gradlew :edex:link:testDebugUnitTest :edex:aetheris:testDebugUnitTest :edex:wallpaper:testDebugUnitTest
       - name: Build debug APKs (default, play, fdroid)
         run: ./gradlew :app:app:assembleDefaultDebug :app:app:assemblePlayDebug :app:app:assembleFdroidDebug
       - name: Play build guard (no permissions Play rejects, no SMS/call log, no self-updater)
