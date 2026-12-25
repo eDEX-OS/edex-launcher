@@ -34,8 +34,9 @@ object LinkPairing {
             catch (e: Exception) { if (e.isPinMismatch()) throw PairingException(PIN_MSG); lastError = e; null }
             if (conn != null) break
         }
-        if (conn == null && uri.relay != null) {
-            conn = try { RelayDialer(identity).rendezvous(uri.relay, tls, uri.code, waitS = 30) }
+        if (conn == null) {
+            // §7.1: without `r` in the code, the fixed relay.
+            conn = try { RelayDialer(identity).rendezvous(uri.relay ?: dev.nullsect0r.edex.link.proto.Link.RELAY_URL, tls, uri.code, waitS = 30) }
             catch (e: Exception) { if (e.isPinMismatch()) throw PairingException(PIN_MSG); lastError = e; null }
         }
         val c = conn ?: throw PairingException("Couldn't reach the laptop (${lastError?.message ?: "no address"}).")

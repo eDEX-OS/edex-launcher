@@ -203,11 +203,17 @@ class LinkSession(
         write(conn, Envelope(t, 0, store.state()?.lastRx ?: 0, b))
     }
 
-    /** Reliable feature message: stored, sent on the active link now or replayed later. Never blocks the caller. */
+    /**
+     * Reliable feature message: stored, sent on the active link now or replayed later. Never blocks the caller.
+     * State snapshots that are re-sent on reconnect anyway ([DROP_WHEN_OFFLINE]) aren't stored while no link is
+     * up, so notification text and clipboard content don't pile up at rest; the outbox is capped (LinkStore).
+     */
     fun send(t: String, b: JsonObject) {
-        markFeature()
+        if (t in DROP_WHEN_OFFLINE && active.let { it == null || it.isClosed }) return
+        // Status updates (battery, signal) don't make the phone "in use" for the keepalive policy.
+        if (!t.startsWith("status.")) markFeature()
         writer.execute {
-            val seq = runCatching { store.enqueue(t, b.toString()) }.getOrElse { return@execute }
+            val seq = runCatching { store.enqueue(t, b.toString()) }.getOrElse { Log.w("EdexLink", "outbox: dropped $t (${it.message})"); return@execute }
             synchronized(lock) { ackTask?.cancel(false) }
             active?.let { conn -> runCatching { conn.send(Envelope(t, seq, store.state()?.lastRx ?: 0, b)) }.onFailure { conn.close() } }
         }
@@ -250,4 +256,12 @@ class LinkSession(
     fun link(name: String): LinkConnection? = links[name]?.takeIf { !it.isClosed }
 
     fun closeAll() { links.values.forEach { it.close() }; links.clear(); active = null }
+
+    companion object {
+        /**
+         * Not queued while offline: notifications are re-sent from the active set when the link comes back
+         * (NotifMirror.resync), media state is refreshed then, and clipboard content shouldn't sit on disk.
+         */
+        val DROP_WHEN_OFFLINE = setOf("notif.posted", "clip.set", "media.state")
+    }
 }

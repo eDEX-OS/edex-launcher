@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 // Pure connection-policy decisions (no Android types, unit-tested): the adaptive keepalive (PROTOCOL §5.4 v1.2),
 // which link carries bulk and what to do when only Bluetooth is up (§6.4 bulk rule), and when the relay
-// socket is worth holding (PLAN §3.7).
+// socket is worth holding (PLAN §3.7), and which LAN announcements to trust (§6.1).
 package dev.nullsect0r.edex.link.net
 
 /** Adaptive keepalive: 25 s while the phone is in use or data moved recently, 240 s otherwise. */
@@ -122,3 +122,22 @@ object RelayPolicy {
     const val PERIODIC_MINUTES = 15L
 }
 
+/** mDNS (§6.1): which announcements to dial, and which hosts to keep. */
+object MdnsPolicy {
+    const val MAX_HOSTS = 4
+
+    /** Only the paired laptop's announcement: TXT `id` must match its device id (and `v`, if present, be 1). */
+    fun accept(txtId: String?, txtV: String?, peerDeviceId: String?): Boolean =
+        peerDeviceId != null && txtId == peerDeviceId && (txtV == null || txtV == "1")
+
+    /**
+     * Adds a resolved host (newest first). Hosts that already authenticated as the laptop ([verified]) are
+     * never evicted, so a flood of copied announcements on the LAN can't push the real laptop out.
+     */
+    fun add(current: List<Pair<String, Int>>, host: Pair<String, Int>, verified: Set<Pair<String, Int>>, max: Int = MAX_HOSTS): List<Pair<String, Int>> {
+        val all = (listOf(host) + current).distinct()
+        val keep = all.filter { it in verified }
+        val rest = all.filterNot { it in verified }.take((max - keep.size).coerceAtLeast(1))
+        return keep + rest
+    }
+}

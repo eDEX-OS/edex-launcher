@@ -69,6 +69,8 @@ class LinkManager(
     private fun bulkWantsRelay() = relayForBulk && (transferActive() || System.currentTimeMillis() - session.lastBulkMs < 60_000)
     @Volatile private var hadLinks = false
     private val mdnsHosts = MutableStateFlow<List<Pair<String, Int>>>(emptyList())
+    /** LAN addresses that authenticated as the laptop: never pushed out of [mdnsHosts] by other announcements. */
+    private val verifiedLan: MutableSet<Pair<String, Int>> = java.util.concurrent.ConcurrentHashMap.newKeySet()
     /** After every link dropped: the next relay re-check (0: none) and how many were done (RelayPolicy). */
     @Volatile private var noLinkRetryAt = 0L
     @Volatile private var noLinkStep = 0
@@ -314,9 +316,10 @@ class LinkManager(
                     override fun onResolveFailed(i: NsdServiceInfo?, e: Int) {}
                     override fun onServiceResolved(i: NsdServiceInfo) {
                         val id = i.attributes["id"]?.toString(Charsets.UTF_8)
+                        val v = i.attributes["v"]?.toString(Charsets.UTF_8)
                         val host = i.host?.hostAddress ?: return
-                        if (id != null && id != store.peer.value?.deviceId) return
-                        mdnsHosts.value = (listOf(host to i.port) + mdnsHosts.value).distinct().take(4)
+                        if (!MdnsPolicy.accept(id, v, store.peer.value?.deviceId)) return
+                        mdnsHosts.value = MdnsPolicy.add(mdnsHosts.value, host to i.port, verifiedLan)
                         wake.trySend(Unit)
                     }
                 })
@@ -469,7 +472,7 @@ class LinkManager(
             val net = if (c.link == "lan") localNet else null
             val ok = runCatching { session.attach(TcpDialer.dial(tls, c.link, c.host, c.port, network = net)); true }
                 .onFailure { Log.d("EdexLink", "${c.link} ${c.host}: ${it.message}") }.getOrDefault(false)
-            if (ok) return true
+            if (ok) { if (c.link == "lan") verifiedLan += c.host to c.port; return true }
         }
         return false
     }

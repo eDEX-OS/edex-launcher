@@ -132,3 +132,63 @@ class NoLinkRetryTest {
         assertNull(RelayPolicy.noLinkRetryMs(4))
     }
 }
+
+class MdnsPolicyTest {
+    @Test fun requiresTheLaptopsId() {
+        assertTrue(MdnsPolicy.accept("abc", "1", "abc"))
+        assertTrue(MdnsPolicy.accept("abc", null, "abc"))
+        assertFalse(MdnsPolicy.accept(null, "1", "abc")) // no id TXT: someone else's service
+        assertFalse(MdnsPolicy.accept("xyz", "1", "abc"))
+        assertFalse(MdnsPolicy.accept("abc", "2", "abc"))
+        assertFalse(MdnsPolicy.accept("abc", "1", null))
+    }
+
+    @Test fun keepsNewestFour() {
+        var l = emptyList<Pair<String, Int>>()
+        for (i in 1..6) l = MdnsPolicy.add(l, "10.0.0.$i" to 47820, emptySet())
+        assertEquals((6 downTo 3).map { "10.0.0.$it" to 47820 }, l)
+    }
+
+    @Test fun neverEvictsAVerifiedHost() {
+        val real = "192.168.1.20" to 47820
+        var l = MdnsPolicy.add(emptyList(), real, setOf(real))
+        for (i in 1..50) l = MdnsPolicy.add(l, "10.0.0.$i" to 47820, setOf(real))
+        assertEquals(real, l.first())
+        assertEquals(MdnsPolicy.MAX_HOSTS, l.size)
+        assertTrue("10.0.0.50" to 47820 in l) // the newest still gets a slot
+    }
+}
+
+class OutboxPolicyTest {
+    private val now = 10_000_000_000L
+    private fun e(seq: Long, ageMs: Long = 0) = OutboxPolicy.Entry(seq, now - ageMs)
+
+    @Test fun nothingWhileSmallAndFresh() =
+        assertEquals(emptyList<Long>(), OutboxPolicy.toTombstone((1L..10).map { e(it) }, now))
+
+    @Test fun expiresOldContent() {
+        val day = OutboxPolicy.MAX_AGE_MS
+        assertEquals(listOf(1L, 2L), OutboxPolicy.toTombstone(listOf(e(1, day + 1), e(2, day + 5), e(3, day - 1)), now))
+    }
+
+    @Test fun capsLiveEntriesOldestFirst() {
+        val live = (1L..(OutboxPolicy.LIVE_MAX + 3)).map { e(it) }
+        assertEquals(listOf(1L, 2L, 3L), OutboxPolicy.toTombstone(live, now))
+    }
+
+    @Test fun expiredCountTowardTheCap() {
+        // 2 expired + 4 fresh with a cap of 3: the 2 expired go, then the oldest fresh one.
+        val live = listOf(e(1, OutboxPolicy.MAX_AGE_MS + 1), e(2, OutboxPolicy.MAX_AGE_MS + 1), e(3), e(4), e(5), e(6))
+        assertEquals(listOf(1L, 2L, 3L), OutboxPolicy.toTombstone(live, now, liveMax = 3))
+    }
+}
+
+class AlpnTest {
+    @Test fun requiresEdexlink() {
+        LinkTls.requireAlpn("edexlink/1", sdk = 34)
+        for (bad in listOf(null, "", "h2")) {
+            assertTrue(runCatching { LinkTls.requireAlpn(bad, sdk = 34) }.exceptionOrNull() is javax.net.ssl.SSLHandshakeException)
+        }
+        LinkTls.requireAlpn(null, sdk = 28) // no ALPN before Android 10 (the link isn't offered there anyway)
+    }
+}

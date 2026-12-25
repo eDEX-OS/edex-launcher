@@ -26,10 +26,11 @@ class EngineStream(private val engine: SSLEngine, private val rawIn: InputStream
                 HandshakeStatus.NEED_WRAP -> wrap(empty)
                 HandshakeStatus.NEED_UNWRAP -> synchronized(readLock) { unwrapOnce() }
                 HandshakeStatus.NEED_TASK -> runTasks()
-                HandshakeStatus.FINISHED, HandshakeStatus.NOT_HANDSHAKING -> return
-                else -> return
+                HandshakeStatus.FINISHED, HandshakeStatus.NOT_HANDSHAKING -> break
+                else -> break
             }
         }
+        LinkTls.requireAlpn(engine.applicationProtocol)
     }
 
     private fun runTasks() { while (true) engine.delegatedTask?.run() ?: break }

@@ -58,7 +58,10 @@ class LinkTls(private val identity: DeviceIdentity, private val laptopFp: String
         val s = context.socketFactory.createSocket(plain, host, port, true) as SSLSocket
         s.useClientMode = true
         s.sslParameters = configure(s.sslParameters)
-        s.startHandshake()
+        try {
+            s.startHandshake()
+            requireAlpn(s.applicationProtocol)
+        } catch (e: Exception) { runCatching { s.close() }; throw e }
         return s
     }
 
@@ -72,5 +75,10 @@ class LinkTls(private val identity: DeviceIdentity, private val laptopFp: String
         private const val ALIAS = "device"
         /** TLS 1.3 + ALPN need Android 10. */
         val supported get() = Build.VERSION.SDK_INT >= 29
+
+        /** §3: the handshake must have agreed on "edexlink/1" (a server without it isn't an eDEX Link laptop). */
+        fun requireAlpn(negotiated: String?, sdk: Int = Build.VERSION.SDK_INT) {
+            if (sdk >= 29 && negotiated != Link.ALPN) throw javax.net.ssl.SSLHandshakeException("ALPN: got ${negotiated?.ifEmpty { null } ?: "none"}, want ${Link.ALPN}")
+        }
     }
 }
