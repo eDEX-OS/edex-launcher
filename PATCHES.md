@@ -62,3 +62,4 @@ All new code lives in `edex/*` modules. Every touched upstream file is listed he
 | `core/base/.../licenses/OpenSourceLicenses.kt` | IBM Plex, ZXing, ZXing Android Embedded entries | in-app credits for eDEX's fonts and libraries |
 | `fastlane/metadata/android/en-US/{full,short}_description.txt` | eDEX text (from `edex/store/listing.md`, F-Droid build specifics) | F-Droid listing |
 | `app/ui/.../launcher/search/common/grid/GridItem.kt` | item popup card always opaque (was `transparency.elevatedSurface`) | readability: with the semi-transparent scheme the results behind showed through the popup text (looks × palettes check) |
+| `app/app/.../debug/Debug.kt` | dropped the StrictMode setup (log line stays) | debug-only StrictMode now comes from `DebugStrictMode` provider in `app/ui/src/debug` (starts before Koin, targeted VM policy); release builds never ran it |
