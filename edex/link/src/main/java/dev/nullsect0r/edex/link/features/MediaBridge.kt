@@ -45,6 +45,8 @@ class MediaBridge(private val context: Context, private val session: LinkSession
     }
     private val sessionsListener = MediaSessionManager.OnActiveSessionsChangedListener { list -> rebind(list ?: emptyList()) }
     private var lastSent: String? = null
+    private var lastPositions: List<Long> = emptyList()
+    private var lastSentAt = 0L
     private val sendState = Runnable { send() }
 
     fun start() {
@@ -91,7 +93,7 @@ class MediaBridge(private val context: Context, private val session: LinkSession
                 put("artist", JsonPrimitive(md?.getString(MediaMetadata.METADATA_KEY_ARTIST) ?: ""))
                 put("album", JsonPrimitive(md?.getString(MediaMetadata.METADATA_KEY_ALBUM) ?: ""))
                 put("playing", JsonPrimitive(st?.state == PlaybackState.STATE_PLAYING))
-                put("position_ms", JsonPrimitive(st?.position ?: 0))
+                put("position_ms", JsonPrimitive(positionNow(st)))
                 put("duration_ms", JsonPrimitive(md?.getLong(MediaMetadata.METADATA_KEY_DURATION) ?: 0))
                 put("can", JsonArray(buildList {
                     if (actions and PlaybackState.ACTION_PLAY != 0L) add("play")
@@ -103,11 +105,24 @@ class MediaBridge(private val context: Context, private val session: LinkSession
             }
         })
         val body = buildJsonObject { put("sessions", sessions) }
-        // Position alone changes constantly; only send when something else changed.
+        // Position alone changes constantly; only send when something else changed or it jumped (a seek).
         val key = JsonArray(sessions.map { s -> JsonObject(s.jsonObject.filterKeys { it != "position_ms" }) }).toString()
-        if (key == lastSent) return
-        lastSent = key
+        val now = SystemClock.elapsedRealtime()
+        val positions = sessions.map { it.jsonObject["position_ms"]?.jsonPrimitive?.longOrNull ?: 0L }
+        val playing = sessions.map { it.jsonObject["playing"]?.jsonPrimitive?.content == "true" }
+        val jumped = positions.size != lastPositions.size || positions.indices.any { i ->
+            kotlin.math.abs(positions[i] - (lastPositions[i] + if (playing[i]) now - lastSentAt else 0L)) > 2000
+        }
+        if (key == lastSent && !jumped) return
+        lastSent = key; lastPositions = positions; lastSentAt = now
         session.send("media.state", body)
+    }
+
+    /** Where playback is now (the state's position is as of its last update; it moves on while playing). */
+    private fun positionNow(st: PlaybackState?): Long {
+        if (st == null) return 0
+        if (st.state != PlaybackState.STATE_PLAYING || st.lastPositionUpdateTime <= 0) return st.position
+        return st.position + ((SystemClock.elapsedRealtime() - st.lastPositionUpdateTime) * st.playbackSpeed).toLong()
     }
 
     /** media.control from the laptop. */
