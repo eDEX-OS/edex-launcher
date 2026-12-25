@@ -10,7 +10,7 @@ SPDX-License-Identifier = "GPL-3.0-or-later"
 
 # eDEX additions
 [[annotations]]
-path = ["edex/**", "**/edex/**", "app/ui/src/main/res/values/edex_strings.xml", "scripts/gen_edex_palettes.py", "PATCHES.md", "NOTICE.md", ".github/workflows/edex-*.yml"]
+path = ["edex/**", "**/edex/**", "app/ui/src/main/res/values/edex_strings.xml", "scripts/gen_edex_palettes.py", "scripts/edex-*.sh", "docs/RELEASING.md", "PATCHES.md", "NOTICE.md", ".github/workflows/edex-*.yml"]
 precedence = "override"
 SPDX-FileCopyrightText = "2026 Ari Cummings"
 SPDX-License-Identifier = "AGPL-3.0-or-later"
