@@ -127,6 +127,31 @@ val OpenSourceLicenses = arrayOf(
         licenseText = R.raw.license_ofl,
         url = "https://fonts.google.com/specimen/Google+Sans+Flex"
     ),
+    // eDEX: fonts and libraries added by eDEX Launcher
+    OpenSourceLibrary(
+        name = "IBM Plex Sans and IBM Plex Mono",
+        description = "IBM's corporate typeface family",
+        copyrightNote = "Copyright © 2017 IBM Corp. with Reserved Font Name \"Plex\"",
+        licenseName = R.string.open_font_license_name,
+        licenseText = R.raw.license_ofl,
+        url = "https://github.com/IBM/plex"
+    ),
+    OpenSourceLibrary(
+        name = "ZXing",
+        description = "Barcode and QR code image processing library",
+        copyrightNote = "Copyright ZXing authors",
+        licenseName = R.string.apache_license_name,
+        licenseText = R.raw.license_apache_2,
+        url = "https://github.com/zxing/zxing"
+    ),
+    OpenSourceLibrary(
+        name = "ZXing Android Embedded",
+        description = "Barcode scanning library for Android, using ZXing for decoding",
+        copyrightNote = "Copyright (C) 2012-2022 ZXing authors, Journey Mobile",
+        licenseName = R.string.apache_license_name,
+        licenseText = R.raw.license_apache_2,
+        url = "https://github.com/journeyapps/zxing-android-embedded"
+    ),
     OpenSourceLibrary(
         name = "Coil",
         description = "An image loading library for Android backed by Kotlin Coroutines",

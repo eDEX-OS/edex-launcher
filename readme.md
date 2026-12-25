@@ -38,3 +38,6 @@ local properties / CI secrets and are never committed.
 eDEX additions (`edex/`): **AGPL-3.0-or-later** (see `LICENSE`). Files originating from Kvaesitso remain
 **GPL-3.0-or-later** (`LICENSES/`), see `NOTICE.md` and `REUSE.toml`. Every change to an upstream file is listed
 in `PATCHES.md`. Based on Kvaesitso by MM20; not endorsed by that project.
+
+Kvaesitso is Copyright (C) 2021–2026 MM2-0 and the Kvaesitso contributors. The upstream plugin SDK modules
+(`plugins/sdk` and `core/shared`) are licensed under the Apache License 2.0. Third-party credits: `NOTICE.md`.
