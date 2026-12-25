@@ -3,5 +3,6 @@
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
     <application>
         <receiver android:name="de.mm20.launcher2.ui.edex.DebugAetherisNotify" android:exported="true" />
+        <receiver android:name="de.mm20.launcher2.ui.edex.DebugLook" android:exported="true" />
     </application>
 </manifest>
