@@ -24,17 +24,20 @@ import dev.nullsect0r.edex.link.proto.Link
 
 object BlePresence {
     private val SERVICE by lazy { ParcelUuid.fromString(Link.BLE_SERVICE_UUID) }
-    @Volatile var lastSeen = 0L; private set
-    /** CompanionDeviceManager presence feeds the same signal as a BLE sighting. */
-    fun markSeen() { lastSeen = System.currentTimeMillis() }
-    /** The laptop left range (CDM): count it as not seen for 10 min, so the BT standby is dropped. */
-    fun markLost() { if (lastSeen > 0) lastSeen = 1 }
+    /** Laptop in range (BLE advertiser addresses + the companion service), see [PresenceTracker]. */
+    val presence = PresenceTracker()
+    fun present(nowMs: Long = System.currentTimeMillis()) = presence.present(nowMs)
+    /** CompanionDeviceManager presence feeds the same state as a BLE sighting. */
+    fun markSeen() = presence.found(PresenceTracker.CDM, System.currentTimeMillis())
+    /** The laptop left range (CDM). */
+    fun markLost() = presence.lost(PresenceTracker.CDM)
+    @Volatile private var lastRearmMs = 0L
 
-    /** The background scan is registered: no recent sighting then means the laptop isn't around. */
+    /** The background scan is registered: not present then means the laptop isn't around (or not advertising). */
     @Volatile var scanning = false; private set
 
-    /** Called on a verified sighting (the manager wakes and dials BT/LAN). */
-    @Volatile var onSeen: (() -> Unit)? = null
+    /** Called when the presence changed (verified sighting or lost): the manager wakes and dials or drops BT. */
+    @Volatile var onChange: (() -> Unit)? = null
 
     fun permitted(context: Context) = Build.VERSION.SDK_INT < 31 ||
         ContextCompat.checkSelfPermission(context, Manifest.permission.BLUETOOTH_SCAN) == PackageManager.PERMISSION_GRANTED
@@ -53,6 +56,22 @@ object BlePresence {
         val settings = ScanSettings.Builder().setScanMode(ScanSettings.SCAN_MODE_LOW_POWER)
             .setCallbackType(ScanSettings.CALLBACK_TYPE_FIRST_MATCH or ScanSettings.CALLBACK_TYPE_MATCH_LOST).build()
         scanning = runCatching { scanner.startScan(listOf(filter), settings, intent(context)) == 0 }.getOrDefault(false)
+    }
+
+    /**
+     * Restarts the scan when the BLE presence is old (FIRST_MATCH fires once per address, so a laptop that
+     * stays in range is never reported again): a laptop still there is found again at once.
+     */
+    fun rearmIfStale(context: Context, nowMs: Long = System.currentTimeMillis()) {
+        if (!scanning || !presence.shouldRearm(nowMs, lastRearmMs)) return
+        lastRearmMs = nowMs
+        stop(context); start(context)
+    }
+
+    /** Bluetooth went off: its scans and every BLE sighting are gone. */
+    fun adapterOff() {
+        scanning = false
+        presence.clear()
     }
 
     @SuppressLint("MissingPermission")
@@ -78,18 +97,25 @@ object BlePresence {
             val results: List<ScanResult> = if (Build.VERSION.SDK_INT >= 33)
                 intent.getParcelableArrayListExtra("android.bluetooth.le.extra.LIST_SCAN_RESULT", ScanResult::class.java) ?: emptyList()
             else @Suppress("DEPRECATION") intent.getParcelableArrayListExtra("android.bluetooth.le.extra.LIST_SCAN_RESULT") ?: emptyList()
-            // MATCH_LOST reports an advert going away: not a sighting (and no wake). Not "gone" either: when the
-            // laptop rotates its address the old one is lost right after the new one is found.
-            if (intent.getIntExtra("android.bluetooth.le.extra.CALLBACK_TYPE", ScanSettings.CALLBACK_TYPE_FIRST_MATCH) ==
-                ScanSettings.CALLBACK_TYPE_MATCH_LOST) return
+            val lost = intent.getIntExtra("android.bluetooth.le.extra.CALLBACK_TYPE", ScanSettings.CALLBACK_TYPE_FIRST_MATCH) ==
+                ScanSettings.CALLBACK_TYPE_MATCH_LOST
+            // MATCH_LOST: that advertiser address went away (the laptop left, or rotated its address: the new
+            // address has its own FIRST_MATCH). Present while any address is.
+            if (lost) {
+                results.forEach { r -> r.device?.address?.let { presence.lost(it) } }
+                onChange?.invoke()
+                return
+            }
             // May start the process: the store (SQLite) opens off the main thread.
             val pending = goAsync()
             Thread({
                 try {
                     val pairId = LinkStore.get(context).peer.value?.pairId ?: return@Thread
-                    if (!results.any { matches(pairId, serviceData(it)) }) return@Thread
-                    lastSeen = System.currentTimeMillis()
-                    onSeen?.invoke() ?: dev.nullsect0r.edex.link.LinkService.startIfPaired(context)
+                    val now = System.currentTimeMillis()
+                    val verified = results.filter { matches(pairId, serviceData(it), now / 1000) }
+                    if (verified.isEmpty()) return@Thread
+                    verified.forEach { presence.found(it.device?.address ?: "ble", now) }
+                    onChange?.invoke() ?: dev.nullsect0r.edex.link.LinkService.startIfPaired(context)
                 } catch (e: Exception) {
                     android.util.Log.w("EdexLink", "ble presence", e)
                 } finally { pending.finish() }

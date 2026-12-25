@@ -161,10 +161,9 @@ class LinkManager(
         wake.trySend(Unit)
     }
 
-    /** CompanionDeviceManager says the laptop left Bluetooth range: drop the BT standby. */
+    /** CompanionDeviceManager says the laptop left Bluetooth range: the loop drops the BT standby unless BLE still sees it. */
     fun onCompanionGone() {
         BlePresence.markLost()
-        if (session.has("bt") && session.openLinks().any { it != "bt" }) session.closeLink("bt")
         wake.trySend(Unit)
     }
 
@@ -183,8 +182,10 @@ class LinkManager(
                 android.content.Intent.ACTION_USER_PRESENT -> requestRelayCheck(RelayPolicy.Trigger.Unlock)
                 android.bluetooth.BluetoothAdapter.ACTION_STATE_CHANGED -> {
                     // The adapter's scans die when Bluetooth goes off: register again once it's back on.
-                    if (intent.getIntExtra(android.bluetooth.BluetoothAdapter.EXTRA_STATE, -1) == android.bluetooth.BluetoothAdapter.STATE_ON)
-                        BlePresence.start(context)
+                    when (intent.getIntExtra(android.bluetooth.BluetoothAdapter.EXTRA_STATE, -1)) {
+                        android.bluetooth.BluetoothAdapter.STATE_ON -> BlePresence.start(context)
+                        android.bluetooth.BluetoothAdapter.STATE_OFF -> BlePresence.adapterOff()
+                    }
                     wake.trySend(Unit)
                 }
             }
@@ -244,7 +245,7 @@ class LinkManager(
                 .addCapability(NetworkCapabilities.NET_CAPABILITY_NOT_VPN).build(), localCallback)
         }.isSuccess
         startMdns()
-        BlePresence.onSeen = { wake.trySend(Unit) }
+        BlePresence.onChange = { wake.trySend(Unit) }
         BlePresence.start(context)
         scope.launch { loop() }
         scope.launch {
@@ -312,7 +313,7 @@ class LinkManager(
         runCatching { context.getSystemService(ConnectivityManager::class.java).unregisterNetworkCallback(netCallback) }
         runCatching { context.getSystemService(ConnectivityManager::class.java).unregisterNetworkCallback(localCallback) }
         stopMdns()
-        BlePresence.onSeen = null
+        BlePresence.onChange = null
         BlePresence.stop(context)
         // The idle timer dies with the scope: drop a group / hotspot now rather than leave it up.
         runCatching { p2p.shutdownNow() }
@@ -393,20 +394,21 @@ class LinkManager(
             var added = false
             // LAN first, then tailnet, then the relay; only links better than the active one.
             if (activeRank > 0 && "lan" !in off && !session.has("lan") && DialPolicy.dialLan(localWatched, localNet != null)) added = tryTcp(tls, lan)
-            // Bluetooth rides along with LAN as hot standby (or carries the session alone): dialled when the
-            // laptop was seen over BLE in the last 10 min, or when there is no LAN link.
+            // Bluetooth rides along with LAN as hot standby (or carries the session alone): dialled while the
+            // laptop is in range (BLE / companion presence), or when there is no LAN link.
             val bt = btAddress(peer)
             val nowMs = System.currentTimeMillis()
-            val seenRecently = nowMs - BlePresence.lastSeen < 600_000
+            BlePresence.rearmIfStale(context, nowMs)
+            val present = BlePresence.present(nowMs)
             if ("bt" !in off && bt != null && !session.has("bt") && BtLink.available(context) &&
-                DialPolicy.dialBt(seenRecently, BlePresence.scanning, session.has("lan"), lastBlindBtMs, nowMs)) {
-                if (!seenRecently) lastBlindBtMs = nowMs
+                DialPolicy.dialBt(present, BlePresence.scanning, session.has("lan"), lastBlindBtMs, nowMs)) {
+                if (!present) lastBlindBtMs = nowMs
                 _state.value = LinkState.Connecting("bt")
                 val ok = runCatching { session.attach(BtLink.dial(context, tls, bt.first, bt.second)); true }
                     .onFailure { Log.d("EdexLink", "bt: ${it.message}") }.getOrDefault(false)
                 added = added || ok
-            } else if (session.has("bt") && session.has("lan") && !seenRecently && BlePresence.lastSeen > 0) {
-                session.closeLink("bt") // no BLE sighting for 10 min: drop the standby to save power
+            } else if (DialPolicy.dropBtStandby(session.has("bt"), session.openLinks().any { it != "bt" }, present, BlePresence.presence.everSeen)) {
+                session.closeLink("bt") // the laptop left range (MATCH_LOST / companion gone): drop the standby
             }
             // Tailscale addresses are reachable only through the VPN: without it the SYNs just wake the radio.
             if (!added && activeRank > 1 && "tailnet" !in off && !session.has("tailnet") && tail.isNotEmpty() && vpnUp())

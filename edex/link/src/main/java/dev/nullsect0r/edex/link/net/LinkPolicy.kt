@@ -144,16 +144,23 @@ object DialPolicy {
     fun dialLan(watched: Boolean, localNetUp: Boolean): Boolean = !watched || localNetUp
 
     /**
-     * Bluetooth: when the laptop was seen over BLE / by the companion service recently; when there is no BLE
+     * Bluetooth: while the laptop is in range ([present], BLE / companion presence); when there is no BLE
      * scan to tell ([scanning] false), whenever LAN is down (as before); otherwise, with LAN down, once every
      * [BLIND_BT_INTERVAL_MS] in case the laptop is in range but not advertising.
      */
-    fun dialBt(seenRecently: Boolean, scanning: Boolean, lanUp: Boolean, lastBlindMs: Long, nowMs: Long): Boolean = when {
-        seenRecently -> true
+    fun dialBt(present: Boolean, scanning: Boolean, lanUp: Boolean, lastBlindMs: Long, nowMs: Long): Boolean = when {
+        present -> true
         lanUp -> false
         !scanning -> true
         else -> lastBlindMs == 0L || nowMs - lastBlindMs >= BLIND_BT_INTERVAL_MS
     }
+
+    /**
+     * Drop the BT standby when the laptop left range and another link carries the session. Only on real
+     * presence information ([everSeen]): a laptop that never advertised keeps its BT link.
+     */
+    fun dropBtStandby(btUp: Boolean, otherLinkUp: Boolean, present: Boolean, everSeen: Boolean): Boolean =
+        btUp && otherLinkUp && everSeen && !present
 }
 
 /** mDNS (§6.1): which announcements to dial, and which hosts to keep. */
@@ -174,4 +181,41 @@ object MdnsPolicy {
         val rest = all.filterNot { it in verified }.take((max - keep.size).coerceAtLeast(1))
         return keep + rest
     }
+}
+
+/**
+ * Whether the laptop is in Bluetooth range, as a state rather than the time of the last event: the BLE scan
+ * reports FIRST_MATCH once per advertiser address and MATCH_LOST when it goes away, the companion service
+ * appeared/disappeared once each. Each source (an advertiser address, "cdm") is present from its found event
+ * until its lost event. BLE sources also go stale after [STALE_MS] without a refresh (a MATCH_LOST that never
+ * came: scan stopped, process restarted); the manager re-arms the scan after [REARM_MS] so a laptop still in
+ * range is found again before that. The companion source has no staleness: the system tracks it and always
+ * reports the disappearance.
+ */
+class PresenceTracker {
+    companion object {
+        const val CDM = "cdm"
+        const val STALE_MS = 30 * 60_000L
+        const val REARM_MS = 20 * 60_000L
+    }
+
+    private val sources = HashMap<String, Long>()
+    /** Something ever said present (else "not present" means "no information", not "away"). */
+    @Volatile var everSeen = false; private set
+
+    @Synchronized fun found(source: String, nowMs: Long) { sources[source] = nowMs; everSeen = true }
+
+    @Synchronized fun lost(source: String) { sources.remove(source) }
+
+    /** Every source gone (Bluetooth off, unpair). */
+    @Synchronized fun clear() { sources.clear() }
+
+    @Synchronized fun present(nowMs: Long): Boolean = sources.any { (s, t) -> s == CDM || nowMs - t < STALE_MS }
+
+    /**
+     * True when the BLE presence is still believed but old enough that the scan should be restarted to get a
+     * fresh FIRST_MATCH (only BLE sources, at most once per [REARM_MS] given [lastRearmMs]).
+     */
+    @Synchronized fun shouldRearm(nowMs: Long, lastRearmMs: Long): Boolean =
+        nowMs - lastRearmMs >= REARM_MS && sources.any { (s, t) -> s != CDM && nowMs - t in REARM_MS until STALE_MS }
 }

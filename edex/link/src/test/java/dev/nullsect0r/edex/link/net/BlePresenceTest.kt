@@ -4,6 +4,7 @@ package dev.nullsect0r.edex.link.net
 import dev.nullsect0r.edex.link.proto.Crypto
 import dev.nullsect0r.edex.link.proto.Link
 import org.junit.Assert.assertArrayEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -41,5 +42,65 @@ class BlePresenceTest {
     @Test fun truncatedAdvertDoesNotThrow() {
         val adv = laptopAdvert(ByteArray(8)).copyOf(20)
         assertNull(BleAdvert.serviceData(adv, service))
+    }
+}
+
+class PresenceTrackerTest {
+    private val t0 = 1_000_000_000L
+
+    @Test fun presentFromFoundUntilLostNotForTenMinutes() {
+        val p = PresenceTracker()
+        assertFalse(p.present(t0)); assertFalse(p.everSeen)
+        p.found("AA:BB:CC:DD:EE:FF", t0)
+        // FIRST_MATCH fires once: still present long after (it used to expire after 10 min).
+        assertTrue(p.present(t0 + 15 * 60_000))
+        p.lost("AA:BB:CC:DD:EE:FF")
+        assertFalse(p.present(t0 + 15 * 60_000)); assertTrue(p.everSeen)
+    }
+
+    @Test fun addressRotationKeepsPresence() {
+        val p = PresenceTracker()
+        p.found("old", t0); p.found("new", t0 + 1000); p.lost("old")
+        assertTrue(p.present(t0 + 2000))
+    }
+
+    @Test fun bleGoesStaleWithoutRefreshAndRearmsBefore() {
+        val p = PresenceTracker()
+        p.found("addr", t0)
+        assertFalse(p.shouldRearm(t0 + PresenceTracker.REARM_MS - 1, 0))
+        assertTrue(p.shouldRearm(t0 + PresenceTracker.REARM_MS, 0))
+        assertFalse("once per window", p.shouldRearm(t0 + PresenceTracker.REARM_MS + 1, t0 + PresenceTracker.REARM_MS))
+        assertTrue(p.present(t0 + PresenceTracker.STALE_MS - 1))
+        assertFalse(p.present(t0 + PresenceTracker.STALE_MS))
+        // A fresh FIRST_MATCH after the re-arm refreshes it.
+        p.found("addr", t0 + PresenceTracker.REARM_MS + 5000)
+        assertTrue(p.present(t0 + PresenceTracker.STALE_MS))
+    }
+
+    @Test fun companionHasNoStaleness() {
+        val p = PresenceTracker()
+        p.found(PresenceTracker.CDM, t0)
+        assertTrue(p.present(t0 + 10 * PresenceTracker.STALE_MS))
+        assertFalse(p.shouldRearm(t0 + PresenceTracker.REARM_MS, 0))
+        p.lost(PresenceTracker.CDM)
+        assertFalse(p.present(t0 + 1))
+    }
+
+    @Test fun clearDropsEverything() {
+        val p = PresenceTracker()
+        p.found("a", t0); p.found(PresenceTracker.CDM, t0); p.clear()
+        assertFalse(p.present(t0))
+    }
+
+    @Test fun standbyDroppedOnlyOnRealLoss() {
+        assertTrue(DialPolicy.dropBtStandby(btUp = true, otherLinkUp = true, present = false, everSeen = true))
+        assertFalse("still in range", DialPolicy.dropBtStandby(true, true, present = true, everSeen = true))
+        assertFalse("never advertised", DialPolicy.dropBtStandby(true, true, present = false, everSeen = false))
+        assertFalse("bt carries the session", DialPolicy.dropBtStandby(true, otherLinkUp = false, present = false, everSeen = true))
+    }
+
+    @Test fun presentLaptopIsDialledEvenWithLanUp() {
+        assertTrue(DialPolicy.dialBt(present = true, scanning = true, lanUp = true, lastBlindMs = t0, nowMs = t0 + 1))
+        assertFalse(DialPolicy.dialBt(present = false, scanning = true, lanUp = true, lastBlindMs = 0, nowMs = t0))
     }
 }

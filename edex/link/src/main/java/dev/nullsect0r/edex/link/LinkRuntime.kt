@@ -148,8 +148,9 @@ object LinkRuntime {
         val m = manager
         if (present) {
             if (m != null) m.onCompanionSeen()
-            // Called on the main thread (CompanionDeviceService): the store opens on IO.
-            else { val app = context.applicationContext; scope.launch { LinkService.startIfPaired(app) } }
-        } else m?.onCompanionGone()
+            // Called on the main thread (CompanionDeviceService): the store opens on IO. The manager about to
+            // start reads the same presence state.
+            else { dev.nullsect0r.edex.link.net.BlePresence.markSeen(); val app = context.applicationContext; scope.launch { LinkService.startIfPaired(app) } }
+        } else m?.onCompanionGone() ?: dev.nullsect0r.edex.link.net.BlePresence.markLost()
     }
 }

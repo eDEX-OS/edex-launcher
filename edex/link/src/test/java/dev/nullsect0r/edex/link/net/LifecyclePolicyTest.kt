@@ -43,11 +43,11 @@ class DialPolicyTest {
         assertTrue(DialPolicy.dialLan(watched = false, localNetUp = false))
     }
 
-    @Test fun btWhenSeen() = assertTrue(DialPolicy.dialBt(seenRecently = true, scanning = true, lanUp = true, lastBlindMs = now, nowMs = now))
+    @Test fun btWhenSeen() = assertTrue(DialPolicy.dialBt(present = true, scanning = true, lanUp = true, lastBlindMs = now, nowMs = now))
 
-    @Test fun btNotBlindWhileLanUp() = assertFalse(DialPolicy.dialBt(seenRecently = false, scanning = false, lanUp = true, lastBlindMs = 0, nowMs = now))
+    @Test fun btNotBlindWhileLanUp() = assertFalse(DialPolicy.dialBt(present = false, scanning = false, lanUp = true, lastBlindMs = 0, nowMs = now))
 
-    @Test fun btWithoutScanDialsAsBefore() = assertTrue(DialPolicy.dialBt(seenRecently = false, scanning = false, lanUp = false, lastBlindMs = now - 1, nowMs = now))
+    @Test fun btWithoutScanDialsAsBefore() = assertTrue(DialPolicy.dialBt(present = false, scanning = false, lanUp = false, lastBlindMs = now - 1, nowMs = now))
 
     @Test fun btBlindDialIsRateLimited() {
         assertTrue(DialPolicy.dialBt(false, scanning = true, lanUp = false, lastBlindMs = 0, nowMs = now))
