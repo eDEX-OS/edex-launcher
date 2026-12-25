@@ -63,6 +63,7 @@ class LinkManager(
     /** Re-evaluates the keepalive policy / p2p idle timer now. */
     private val policyWake = Channel<Unit>(Channel.CONFLATED)
     @Volatile private var screenOn = true
+    @Volatile private var charging = false
     /** A pending reason to look at the relay (null: none). */
     private val relayTrigger = java.util.concurrent.atomic.AtomicReference<RelayPolicy.Trigger?>(null)
     /** A big transfer asked for the relay; kept while that transfer runs or moved bytes in the last minute. */
@@ -114,6 +115,7 @@ class LinkManager(
         if (hadLinks && !has) { noLinkStep = 0; noLinkRetryAt = 0; relayTrigger.compareAndSet(null, RelayPolicy.Trigger.NoLink) }
         if (has) noLinkRetryAt = 0
         hadLinks = has
+        reschedulePeriodic()
         // mDNS only while there's no LAN link: an active discovery can hold the Wi-Fi multicast lock.
         val lanUp = session.has("lan")
         if (lanUp != mdnsPaused) { mdnsPaused = lanUp; scope.launch { if (lanUp) stopMdns() else startMdns() } }
@@ -155,7 +157,7 @@ class LinkManager(
         }
     }
 
-    /** Unlock, network change, the 15-minute worker: look at the relay if nothing else is up. */
+    /** Unlock, network change, the periodic worker: look at the relay if nothing else is up. */
     fun requestRelayCheck(trigger: RelayPolicy.Trigger) {
         relayTrigger.compareAndSet(null, trigger)
         wake.trySend(Unit)
@@ -178,8 +180,10 @@ class LinkManager(
     private val receiver = object : android.content.BroadcastReceiver() {
         override fun onReceive(c: Context, intent: android.content.Intent) {
             when (intent.action) {
-                android.content.Intent.ACTION_SCREEN_ON -> { screenOn = true; policyWake.trySend(Unit) }
+                android.content.Intent.ACTION_SCREEN_ON -> { screenOn = true; policyWake.trySend(Unit); wake.trySend(Unit) }
                 android.content.Intent.ACTION_SCREEN_OFF -> { screenOn = false; policyWake.trySend(Unit) }
+                android.content.Intent.ACTION_POWER_CONNECTED -> { charging = true; reschedulePeriodic() }
+                android.content.Intent.ACTION_POWER_DISCONNECTED -> { charging = false; reschedulePeriodic() }
                 android.content.Intent.ACTION_USER_PRESENT -> requestRelayCheck(RelayPolicy.Trigger.Unlock)
                 android.bluetooth.BluetoothAdapter.ACTION_STATE_CHANGED -> {
                     // The adapter's scans die when Bluetooth goes off: register again once it's back on.
@@ -265,6 +269,7 @@ class LinkManager(
         screenOn = context.getSystemService(android.os.PowerManager::class.java)?.isInteractive ?: true
         ContextCompat.registerReceiver(context, receiver, android.content.IntentFilter().apply {
             addAction(android.content.Intent.ACTION_SCREEN_ON); addAction(android.content.Intent.ACTION_SCREEN_OFF)
+            addAction(android.content.Intent.ACTION_POWER_CONNECTED); addAction(android.content.Intent.ACTION_POWER_DISCONNECTED)
         }, ContextCompat.RECEIVER_NOT_EXPORTED)
         // USER_PRESENT comes from SystemUI and the adapter state from the Bluetooth process, not the system uid: a
         // not-exported receiver never gets them. Both are protected broadcasts, so exporting doesn't let apps spoof them.
@@ -272,7 +277,8 @@ class LinkManager(
             addAction(android.content.Intent.ACTION_USER_PRESENT); addAction(android.bluetooth.BluetoothAdapter.ACTION_STATE_CHANGED)
         }, ContextCompat.RECEIVER_EXPORTED)
         relayTrigger.set(RelayPolicy.Trigger.Start)
-        RelayCheckWorker.schedule(context)
+        charging = context.getSystemService(android.os.BatteryManager::class.java)?.isCharging ?: false
+        reschedulePeriodic()
         scope.launch { keepaliveLoop() }
         // Wi-Fi Direct / hotspot switched off under Advanced: drop it now.
         scope.launch {
@@ -280,11 +286,18 @@ class LinkManager(
         }
     }
 
-    private fun policyInputs() = KeepalivePolicy.Inputs(screenOn, runCatching { transferActive() }.getOrDefault(false), session.lastFeatureMs)
+    /** The relay-check job's period follows charging and whether any link is up (RelayPolicy.periodicMinutes). */
+    private fun reschedulePeriodic() {
+        if (store.peer.value == null) return
+        RelayCheckWorker.schedule(context, RelayPolicy.periodicMinutes(charging, session.openLinks().isNotEmpty()))
+    }
+
+    private fun policyInputs() = KeepalivePolicy.Inputs(screenOn, runCatching { transferActive() }.getOrDefault(false), session.lastFeatureMs,
+        relayOpen = session.has("relay"))
 
     /**
      * Pings on the current interval and re-evaluates it on every event (screen, transfer, feature message):
-     * 25 s while active, 240 s idle; each change is sent to the laptop as link.policy. Also runs the p2p
+     * 25 s while active, 240 s idle (at most RelayPolicy.KEEPALIVE_S while the relay is open); each change is sent to the laptop as link.policy. Also runs the p2p
      * idle timer while a group or hotspot is up.
      */
     private suspend fun keepaliveLoop() {
@@ -412,7 +425,7 @@ class LinkManager(
             if (!added && activeRank > 1 && "tailnet" !in off && !session.has("tailnet") && tail.isNotEmpty() && vpnUp())
                 added = tryTcp(tls, tail)
             // The relay: held only while useful (RelayPolicy). Let go once something else is up and no transfer
-            // needs it; otherwise look at it only on a trigger (start, unlock, network change, 15-min worker,
+            // needs it; otherwise look at it only on a trigger (start, unlock, network change, periodic worker,
             // all links lost, a big transfer), never by polling with a socket open.
             val others = session.openLinks() - "relay"
             if (session.has("relay") && RelayPolicy.shouldRelease(others, bulkWantsRelay(), session.active?.link == "relay")) {
@@ -436,13 +449,12 @@ class LinkManager(
             }
             publish()
             if (added) backoff = 1000L
-            // Connected on the best tier: idle. Connected on a worse tier: probe better links every 60 s.
-            val wait = when {
-                session.active?.let { rank[it.link] == 0 } == true -> 300_000L
-                session.active != null -> 60_000L
-                added -> 5_000L
-                else -> backoff.also { backoff = (backoff * 2).coerceAtMost(60_000L) }
-            }
+            // Connected on the best tier: idle. Connected on a worse tier: probe better links every 60 s (5 min with
+            // the screen off). Nothing up: back off to 60 s (5 min with the screen off); events reset it.
+            val wait = DialPolicy.loopWaitMs(
+                bestTier = session.active?.let { rank[it.link] == 0 } == true, connected = session.active != null,
+                added = added, backoffMs = backoff, screenOn = screenOn,
+            ).also { if (session.active == null && !added) backoff = DialPolicy.nextBackoffMs(backoff, screenOn) }
             val retryIn = noLinkRetryAt.takeIf { it > 0 }?.let { (it - System.currentTimeMillis()).coerceAtLeast(100) }
             withTimeoutOrNull(if (retryIn != null) minOf(wait, retryIn) else wait) { wake.receive() }?.let { backoff = 1000L }
         }
