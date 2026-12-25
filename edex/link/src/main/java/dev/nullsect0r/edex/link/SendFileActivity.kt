@@ -29,7 +29,7 @@ class SendFileActivity : Activity() {
         }
         if (resultCode == RESULT_OK && uris.isNotEmpty()) {
             val f = LinkRuntime.ensure(this)
-            if (f == null) toast("eDEX Link isn't running")
+            if (f == null) Toast.makeText(this, "eDEX Link isn't connected. Open eDEX Link in Settings to start it.", Toast.LENGTH_LONG).show()
             else if (LinkFeature.Files !in LinkSettings.get(this).features.value) toast("Files is turned off in eDEX Link settings")
             else { uris.forEach { f.files.share(it) }; toast(if (uris.size == 1) "Sending to the laptop" else "Sending ${uris.size} files to the laptop") }
         }

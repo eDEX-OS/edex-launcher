@@ -31,7 +31,7 @@ enum class LinkQuickAction(val label: String, private val words: List<String>, p
             SendFile -> context.startActivity(Intent(context, SendFileActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
             RingLaptop -> {
                 val find = LinkRuntime.ensure(context)?.find
-                if (find == null) Toast.makeText(context, "eDEX Link isn't running", Toast.LENGTH_SHORT).show()
+                if (find == null) Toast.makeText(context, "eDEX Link isn't connected. Open eDEX Link in Settings to start it.", Toast.LENGTH_LONG).show()
                 else { find.toggleLaptopRing(); Toast.makeText(context, if (find.laptopRinging.value) "Ringing the laptop" else "Stopped the laptop ringing", Toast.LENGTH_SHORT).show() }
             }
         }
