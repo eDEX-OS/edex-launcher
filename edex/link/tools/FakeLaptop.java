@@ -6,7 +6,9 @@
 //   dropat <bytes> | drop | threads | messages <thread> | read <thread> | sms <number> <text> | fileget <ref> |
 //   laptop <battery|null> <charging> |
 //   p2preq (link.p2p.request hotspot) | p2poffer <host> (link.p2p.offer p2p) | p2pclose | p2pcand <host> (candidates
-//   with a p2p list) | revoke (pair.revoke). Prints POLICY lines for every link.policy (v1.2 adaptive keepalive).
+//   with a p2p list) | revoke (pair.revoke) | mctl <id> <action> [pos] (media.control to the phone).
+//   lastRx/nextSeq persist in ./state (like edex-linkd's SQLite), so a restart resumes the session. Lines are timestamped.
+//   Prints POLICY lines for every link.policy (v1.2 adaptive keepalive).
 // Minimal eDEX Link v1 laptop for testing the phone side (TLS server, pairing, hello, acks, link.use).
 import javax.net.ssl.*;
 import java.io.*;
@@ -24,6 +26,7 @@ public class FakeLaptop {
     static String session = "11112222333344445555666677778888";
     static long lastRx = 0, nextSeq = 1;
     static String laptopFp;
+    static synchronized void saveState() { try (FileWriter w = new FileWriter("state")) { w.write(lastRx + " " + nextSeq); } catch (IOException e) {} }
     static volatile String phoneFp;
     static int dropAfterMs = Integer.getInteger("drop", 0);
     static volatile OutputStream activeOut;
@@ -38,6 +41,9 @@ public class FakeLaptop {
     static String hex(byte[] b) { StringBuilder s = new StringBuilder(); for (byte x : b) s.append(String.format("%02x", x)); return s.toString(); }
 
     public static void main(String[] a) throws Exception {
+        PrintStream raw = System.out;
+        System.setOut(new PrintStream(raw, true) { @Override public void println(String x) { super.println(java.time.LocalTime.now().withNano(0) + " " + x); } });
+        try { String[] st = new String(java.nio.file.Files.readAllBytes(new File("state").toPath())).trim().split(" "); lastRx = Long.parseLong(st[0]); nextSeq = Long.parseLong(st[1]); System.out.println("state lastRx=" + lastRx + " nextSeq=" + nextSeq); } catch (Exception e) {}
         KeyStore ks = KeyStore.getInstance("PKCS12"); ks.load(new FileInputStream("laptop.p12"), "changeit".toCharArray());
         X509Certificate cert = (X509Certificate) ks.getCertificate("laptop");
         laptopFp = b64(sha(cert.getPublicKey().getEncoded()));
@@ -67,9 +73,9 @@ public class FakeLaptop {
     }
     static void reliable(String t, String body) throws IOException {
         if (activeOut == null) { System.out.println("no link"); return; }
-        long seq = nextSeq++;
+        long seq = nextSeq++; saveState();
         try { send(activeOut, "{\"t\":\"" + t + "\",\"seq\":" + seq + ",\"ack\":" + lastRx + ",\"b\":" + body + "}"); }
-        catch (IOException e) { nextSeq = seq; activeOut = null; throw e; } // no outbox here: keep seq contiguous
+        catch (IOException e) { nextSeq = seq; saveState(); activeOut = null; throw e; } // no outbox here: keep seq contiguous
     }
     static void binary(OutputStream o, String header, byte[] data, int off, int len) throws IOException {
         byte[] h = header.getBytes(StandardCharsets.UTF_8);
@@ -115,6 +121,7 @@ public class FakeLaptop {
                         case "p2poffer": send(activeOut, "{\"t\":\"link.p2p.offer\",\"b\":{\"mode\":\"p2p\",\"ssid\":\"DIRECT-fk-eDEX\",\"passphrase\":\"fakepass123\",\"freq\":2437,\"host\":\"" + a[1] + "\",\"port\":" + PORT + "}}"); break;
                         case "p2pclose": send(activeOut, "{\"t\":\"link.p2p.close\",\"b\":{}}"); break;
                         case "p2pcand": send(activeOut, "{\"t\":\"link.candidates\",\"b\":{\"lan\":[{\"host\":\"10.0.2.2\",\"port\":" + PORT + "}],\"p2p\":[{\"host\":\"" + a[1] + "\",\"port\":" + PORT + "}]}}"); break;
+                        case "mctl": { String[] r = a[1].split(" "); reliable("media.control", "{\"id\":\"" + r[0] + "\",\"action\":\"" + r[1] + "\",\"position_ms\":" + (r.length > 2 ? r[2] : "null") + "}"); break; }
                         case "revoke": reliable("pair.revoke", "{}"); break;
                     }
                 }
@@ -176,7 +183,7 @@ public class FakeLaptop {
                 String seqS = field(json, "seq");
                 if (seqS != null && Long.parseLong(seqS) > 0) {
                     long seq = Long.parseLong(seqS);
-                    if (seq == lastRx + 1) lastRx = seq;
+                    if (seq == lastRx + 1) { lastRx = seq; saveState(); }
                     send(out, "{\"t\":\"ack\",\"ack\":" + lastRx + ",\"b\":{}}");
                 }
                 switch (t) {
@@ -189,6 +196,7 @@ public class FakeLaptop {
                         Thread.sleep(3000);
                         byte[] lo = lf, hi = pf; if (Arrays.compareUnsigned(lf, pf) > 0) { lo = pf; hi = lf; }
                         String pairId = hex(sha(lo, hi));
+                        lastRx = 0; nextSeq = 1; saveState(); // new pairing: fresh session counters
                         send(out, "{\"t\":\"pair.result\",\"b\":{\"ok\":true,\"device_id\":\"" + DEVICE_ID + "\",\"name\":\"Fake laptop\",\"session\":\"" + session + "\",\"pair_id\":\"" + pairId + "\"}}");
                         break;
                     }
