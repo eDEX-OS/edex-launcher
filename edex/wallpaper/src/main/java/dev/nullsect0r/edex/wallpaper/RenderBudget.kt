@@ -75,9 +75,9 @@ object RenderScale {
     private const val MIN_SHORT_SIDE = 480
 
     fun of(scene: Scene): Float = when (scene) {
-        Scene.Grid, Scene.Horizon, Scene.Rain -> 0.6f
-        // Small stars and the 2 px noise need more pixels.
-        Scene.Stars -> 0.75f
+        Scene.Grid, Scene.Rain -> 0.6f
+        // Thin perspective lines (Horizon), small stars and the 2 px noise (Stars) need more pixels.
+        Scene.Horizon, Scene.Stars -> 0.75f
         else -> 1f
     }
 

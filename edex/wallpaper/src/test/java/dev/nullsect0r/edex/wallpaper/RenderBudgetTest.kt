@@ -88,7 +88,9 @@ class RenderBudgetTest {
     @Test fun sampleSizeKeepsAtLeastWanted() {
         assertEquals(1, DecodeSize.sampleSize(3000, 2000, 3120))
         assertEquals(2, DecodeSize.sampleSize(8000, 6000, 3120))
-        assertEquals(4, DecodeSize.sampleSize(16000, 9000, 3120))
+        assertEquals(4, DecodeSize.sampleSize(16000, 6000, 3120))
+        // 16000x9000 at /4 is 9 MP: the pixel cap forces /8.
+        assertEquals(8, DecodeSize.sampleSize(16000, 9000, 3120))
     }
 
     @Test fun sampleSizeEnforcesHardCaps() {
