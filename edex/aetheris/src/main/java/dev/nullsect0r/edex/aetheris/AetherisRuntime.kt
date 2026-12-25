@@ -130,6 +130,16 @@ object AetherisRuntime {
             .setPriority(if (high) NotificationCompat.PRIORITY_HIGH else NotificationCompat.PRIORITY_DEFAULT)
             .setContentIntent(pi)
             .setAutoCancel(true)
+            // The lock screen shows only that something arrived, never the text.
+            .setVisibility(NotificationCompat.VISIBILITY_PRIVATE)
+            .setPublicVersion(
+                NotificationCompat.Builder(context, CHANNEL)
+                    .setSmallIcon(android.R.drawable.stat_notify_chat)
+                    .setContentTitle("Aetheris: new message")
+                    .setContentIntent(pi)
+                    .setAutoCancel(true)
+                    .build()
+            )
             .build()
         NotificationManagerCompat.from(context).notify(id, n)
     }
