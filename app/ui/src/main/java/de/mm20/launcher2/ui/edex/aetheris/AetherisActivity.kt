@@ -5,6 +5,7 @@ package de.mm20.launcher2.ui.edex.aetheris
 
 import android.Manifest
 import android.content.Intent
+import android.net.Uri
 import android.os.Build
 import android.os.Bundle
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -31,9 +32,9 @@ import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -48,6 +49,7 @@ import de.mm20.launcher2.searchactions.SearchActionService
 import de.mm20.launcher2.ui.base.BaseActivity
 import dev.nullsect0r.edex.aetheris.AetherisAssist
 import dev.nullsect0r.edex.aetheris.AetherisClient
+import dev.nullsect0r.edex.aetheris.AetherisException
 import dev.nullsect0r.edex.aetheris.AetherisRuntime
 import dev.nullsect0r.edex.aetheris.AetherisStore
 import dev.nullsect0r.edex.aetheris.AetherisWidget
@@ -56,6 +58,7 @@ import kotlinx.coroutines.MainScope
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import org.koin.android.ext.android.inject
+import java.io.IOException
 
 class AetherisActivity : BaseActivity() {
     private val searchActions: SearchActionService by inject()
@@ -83,15 +86,23 @@ class AetherisActivity : BaseActivity() {
                 val paired by store.paired.collectAsState()
                 val i by intentState
                 Box(Modifier.fillMaxSize().background(Ae.ink).safeDrawingPadding()) {
-                    // A pairing link always pairs (replacing an old pairing), then shows the status.
+                    // A pairing link (anyone can send one) only prefills the pair screen: pairing always takes
+                    // a tap, and replacing an existing pairing says so first.
                     val pairLink = i?.data?.host == "pair" && !i?.data?.getQueryParameter("code").isNullOrBlank()
                     if (paired && !pairLink) {
                         StatusScreen(store, client, onUnpair = {
                             store.clear()
                             MainScope().launch { AetherisSearchAction.set(this@AetherisActivity, searchActions, false) }
                         })
-                    } else {
-                        PairScreen(i?.data?.getQueryParameter("server"), i?.data?.getQueryParameter("code")) { server, code ->
+                    } else key(i) {
+                        PairScreen(
+                            initialServer = i?.data?.getQueryParameter("server"),
+                            initialCode = i?.data?.getQueryParameter("code"),
+                            fromLink = pairLink,
+                            replacing = if (paired) store.server?.let(::hostOf) else null,
+                            signedOut = !paired && store.signedOut,
+                            onCancel = if (paired) ({ intentState.value = null }) else null,
+                        ) { server, code ->
                             client.pair(server, code)
                             AetherisSearchAction.set(this@AetherisActivity, searchActions, true)
                             AetherisRuntime.start(this@AetherisActivity)
@@ -137,8 +148,21 @@ private fun AeButton(text: String, enabled: Boolean = true, color: androidx.comp
     ) { Text(text, style = Ae.control, color = if (enabled) color else Ae.label) }
 }
 
+/** The host a server address points at (what the owner should check before pairing). */
+private fun hostOf(server: String): String =
+    runCatching { Uri.parse(AetherisClient.normalise(server)).host }.getOrNull()?.takeIf { it.isNotBlank() }
+        ?: server.trim().removePrefix("https://")
+
 @Composable
-private fun PairScreen(initialServer: String?, initialCode: String?, pair: suspend (String, String) -> Unit) {
+private fun PairScreen(
+    initialServer: String?,
+    initialCode: String?,
+    fromLink: Boolean,
+    replacing: String?,
+    signedOut: Boolean,
+    onCancel: (() -> Unit)?,
+    pair: suspend (String, String) -> Unit,
+) {
     var server by rememberSaveable { mutableStateOf(initialServer ?: "") }
     var code by rememberSaveable { mutableStateOf(initialCode ?: "") }
     var busy by remember { mutableStateOf(false) }
@@ -147,12 +171,17 @@ private fun PairScreen(initialServer: String?, initialCode: String?, pair: suspe
     val doPair: () -> Unit = {
         busy = true; error = null
         scope.launch {
-            try { withContext(Dispatchers.IO) { pair(server, code) } } catch (e: Exception) { error = e.message ?: "Pairing failed" }
+            error = try {
+                withContext(Dispatchers.IO) { pair(server, code) }; null
+            } catch (e: AetherisException) {
+                e.message
+            } catch (e: IOException) {
+                "Couldn't reach that address. Check it and your connection."
+            } catch (e: Exception) {
+                "Pairing didn't work. Get a new code on the Aetheris website and try again."
+            }
             busy = false
         }
-    }
-    LaunchedEffect(initialServer, initialCode) {
-        if (!initialServer.isNullOrBlank() && !initialCode.isNullOrBlank()) doPair()
     }
     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(24.dp)) {
         Text("AETHERIS", style = Ae.labelBold, color = Ae.accent)
@@ -162,13 +191,25 @@ private fun PairScreen(initialServer: String?, initialCode: String?, pair: suspe
                 "then scan the QR code with your camera (choose eDEX Launcher) or enter the address and code here.",
             style = Ae.small, modifier = Modifier.padding(top = 12.dp),
         )
-        SectionLabel("INSTANCE ADDRESS")
+        if (signedOut) Text("Aetheris signed this launcher out. Pair again with a new code.",
+            style = Ae.small, color = Ae.danger, modifier = Modifier.padding(top = 12.dp))
+        SectionLabel("AETHERIS ADDRESS")
         AeField(server, { server = it }, "aetheris.example.com")
         SectionLabel("PAIRING CODE")
         AeField(code, { code = it }, "ABCD2345")
+        if (fromLink && server.isNotBlank()) {
+            Text("Pair with ${hostOf(server)}?", style = Ae.body, modifier = Modifier.padding(top = 20.dp))
+        }
+        if (replacing != null) {
+            Text("This replaces your pairing with $replacing.", style = Ae.small, color = Ae.danger, modifier = Modifier.padding(top = 8.dp))
+        }
         error?.let { Text(it, style = Ae.small, color = Ae.danger, modifier = Modifier.padding(top = 12.dp)) }
-        Box(Modifier.padding(top = 20.dp)) {
-            AeButton(if (busy) "PAIRING…" else "PAIR", enabled = !busy && server.isNotBlank() && code.isNotBlank(), onClick = doPair)
+        Row(Modifier.padding(top = 20.dp), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+            AeButton(
+                if (busy) "PAIRING…" else if (replacing != null) "REPLACE PAIRING" else "PAIR",
+                enabled = !busy && server.isNotBlank() && code.isNotBlank(), onClick = doPair,
+            )
+            if (onCancel != null) AeButton("CANCEL", color = Ae.paper, onClick = onCancel)
         }
     }
 }

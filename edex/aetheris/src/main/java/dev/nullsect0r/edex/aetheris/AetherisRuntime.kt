@@ -62,7 +62,9 @@ object AetherisRuntime {
                 block(); backoff = 2_000L
             } catch (e: AetherisException) {
                 Log.w(TAG, "$name: ${e.status} ${e.message}")
-                if (e.status == 401 || e.status == 403) return
+                // A real sign-out bumps the session and cancels this loop; a 401 for a just-rotated
+                // token is retried with the new one.
+                if (e.status == 403) return
             } catch (e: Exception) {
                 Log.w(TAG, "$name: ${e.message}")
             }
