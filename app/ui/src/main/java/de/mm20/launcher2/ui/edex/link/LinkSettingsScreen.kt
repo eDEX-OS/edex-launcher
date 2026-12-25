@@ -329,6 +329,8 @@ fun LinkSettingsScreen() {
         dismissButton = {
             TextButton({
                 confirmUnpair = false
+                // Telling the laptop can take up to ~10 s when it's out of reach: say what's going on meanwhile.
+                say("Unpairing… telling the laptop first.")
                 scope.launch {
                     dev.nullsect0r.edex.link.LinkRuntime.unpair(context)
                     say("Unpaired. To use eDEX Link again, scan a new code.")
