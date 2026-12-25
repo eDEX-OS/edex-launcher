@@ -47,7 +47,10 @@ internal fun EdexPalette.toScheme(): ColorScheme {
         error = sc(error), onError = onError, errorContainer = errorContainer, onErrorContainer = sc(text),
         background = sc(background), onBackground = sc(text),
         surface = sc(background), onSurface = sc(text),
-        surfaceVariant = sc(panel), onSurfaceVariant = sc(textDim),
+        // Must differ from surfaceContainer (= panel): Material's contentColorFor() matches surfaceVariant
+        // first, so equal values gave every Scaffold on surfaceContainer (all settings screens) the dim
+        // onSurfaceVariant as its text colour.
+        surfaceVariant = mix(panel, text, 0.03f), onSurfaceVariant = sc(textDim),
         inverseSurface = sc(text), inverseOnSurface = sc(background),
         outline = mix(textDim, accent, 0.4f), outlineVariant = mix(panel, accent, 0.25f),
         surfaceTint = sc(accent), scrim = StaticColor(0xFF000000.toInt()),
