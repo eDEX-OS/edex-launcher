@@ -1,6 +1,11 @@
 package de.mm20.launcher2.ui.launcher.widgets.external
 
 import android.appwidget.AppWidgetProviderInfo
+import android.content.ActivityNotFoundException
+import android.content.Context
+import android.content.ContextWrapper
+import android.content.Intent
+import android.util.Log
 import android.os.Build
 import android.os.Bundle
 import android.util.SizeF
@@ -52,7 +57,7 @@ fun AppWidgetHost(
                 modifier = modifier
                     .fillMaxSize(),
                 factory = {
-                    val view = appWidgetHost.createView(it.applicationContext, widgetId, widgetInfo)
+                    val view = appWidgetHost.createView(WidgetHostContext(it.applicationContext), widgetId, widgetInfo)
                     enableNestedScroll(view)
                     return@AndroidView view
                 },
@@ -85,6 +90,23 @@ fun AppWidgetHost(
                     it.setPadding(padding)
                 }
             )
+        }
+    }
+}
+
+/**
+ * Views inside a widget (e.g. a link span in a TextView: URLSpan.onClick) call startActivity() on
+ * their own context, which here is the application context, without FLAG_ACTIVITY_NEW_TASK. That
+ * throws and restarts the launcher (upstream #2024). Add the flag and swallow a missing handler.
+ */
+private class WidgetHostContext(base: Context) : ContextWrapper(base) {
+    override fun startActivity(intent: Intent) = startActivity(intent, null)
+
+    override fun startActivity(intent: Intent, options: Bundle?) {
+        try {
+            super.startActivity(Intent(intent).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK), options)
+        } catch (e: ActivityNotFoundException) {
+            Log.w("AppWidgetHost", "No activity for widget intent", e)
         }
     }
 }

@@ -41,3 +41,4 @@ All new code lives in `edex/*` modules. Every touched upstream file is listed he
 | `app/ui/.../launcher/widgets/clock/ClockWidget.kt` (0.1.5) | clock column height measured; `StatusCardSlot` places the card | status widget position |
 | `core/preferences/.../Module.kt` (0.1.5) | `EdexLookBackup` registered as Backupable | eDEX settings in backups |
 | `app/ui/.../component/preferences/{Preference,SwitchPreference,ListPreference}.kt` | `Preference.onClick` nullable (no click action when absent); switch row `toggleable(role = Switch)` with a visual-only `Switch`; list rows `selectable(role = RadioButton)` | accessibility: one focus stop, state and role announced |
+| `app/ui/.../launcher/widgets/external/AppWidgetHost.kt` | widget views get a context that adds `FLAG_ACTIVITY_NEW_TASK` and swallows `ActivityNotFoundException` | upstream #2024: tapping a link in a widget restarted the launcher |
