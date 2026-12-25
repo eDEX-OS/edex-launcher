@@ -125,10 +125,11 @@ class LinkManager(
     private val p2pRadio = AndroidP2pRadio(context)
     private val p2p: P2pController = P2pController(p2pRadio, object : P2pHost {
         override fun send(t: String, b: JsonObject) = session.sendControl(t, b)
-        override suspend fun dial(host: String, port: Int): Boolean {
+        override suspend fun dial(host: String, port: Int, timeoutMs: Long): Boolean {
             val peer = store.peer.value ?: return false
             _state.value = LinkState.Connecting("p2p")
-            return runCatching { session.attach(TcpDialer.dial(LinkTls(identity, peer.fp), "p2p", host, port)); true }
+            val t = timeoutMs.coerceIn(500, Int.MAX_VALUE.toLong()).toInt()
+            return runCatching { session.attach(TcpDialer.dial(LinkTls(identity, peer.fp), "p2p", host, port, timeoutMs = minOf(4000, t), handshakeMs = t)); true }
                 .onFailure { Log.d("EdexLink", "p2p $host: ${it.message}") }.getOrDefault(false).also { publish() }
         }
         override fun hasLink() = session.has("p2p")

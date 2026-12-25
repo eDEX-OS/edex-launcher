@@ -15,6 +15,7 @@ import dev.nullsect0r.edex.link.proto.Link
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
@@ -44,8 +45,8 @@ data class HotspotResult(val ssid: String? = null, val passphrase: String? = nul
 /** The session side, as the controller needs it. */
 interface P2pHost {
     fun send(t: String, b: JsonObject)
-    /** Dials the laptop at [host]:[port] as link "p2p" (TLS + hello). */
-    suspend fun dial(host: String, port: Int): Boolean
+    /** Dials the laptop at [host]:[port] as link "p2p" (TLS + hello), giving up after [timeoutMs] in all. */
+    suspend fun dial(host: String, port: Int, timeoutMs: Long): Boolean
     fun hasLink(): Boolean
     fun closeLink()
     /** The user's Wi-Fi Direct / hotspot transport switch (and whether this device can do it at all). */
@@ -73,6 +74,10 @@ class P2pController(
      * (45 s, p2p.rs SETUP_TIMEOUT) would otherwise move it to Failed and ignore our ok:false.
      */
     private val offerBudgetMs: Long = 40_000,
+    /** Time kept back from the join for the dial (TCP connect + TLS + hello on a fresh interface). */
+    private val minDialMs: Long = 8_000,
+    /** One dial's own cap (connect + TLS + hello), cut to what's left of the budget. */
+    private val dialTimeoutMs: Long = 10_000,
 ) {
     enum class Mode { Idle, Joining, Group, HotspotStarting, Hotspot }
 
@@ -121,8 +126,11 @@ class P2pController(
         val port = b["port"]?.jsonPrimitive?.intOrNull ?: Link.PORT
         if (this.mode != Mode.Idle) teardown(sendClose = false)
         this.mode = Mode.Joining
-        val err = radio.joinGroup(ssid, pass, b["freq"]?.jsonPrimitive?.intOrNull, addr)
-        if (err != null) { teardown(sendClose = false); return@withLock result(false, err) }
+        // The join must leave time for at least one dial inside the budget, or the answer comes too late.
+        val err = withTimeoutOrNull((deadline - minDialMs - host.nowMs()).coerceAtLeast(1)) {
+            radio.joinGroup(ssid, pass, b["freq"]?.jsonPrimitive?.intOrNull, addr) ?: ""
+        } ?: "Wi-Fi Direct join timed out"
+        if (err.isNotEmpty()) { teardown(sendClose = false); return@withLock result(false, err) }
         this.mode = Mode.Group
         upSinceMs = host.nowMs()
         if (dialAny(listOf(addr to port), deadline)) {
@@ -244,13 +252,23 @@ class P2pController(
 
     private suspend fun dialAny(list: List<Pair<String, Int>>, deadlineMs: Long): Boolean {
         repeat(dialAttempts) { attempt ->
-            for ((h, p) in list) if (host.dial(h, p)) return true
+            for ((h, p) in list) {
+                // Each dial is capped by what's left, so the answer still beats the laptop's setup timeout.
+                val left = deadlineMs - host.nowMs()
+                if (left < MIN_DIAL_LEFT_MS) return false
+                if (host.dial(h, p, minOf(dialTimeoutMs, left))) return true
+            }
             if (attempt < dialAttempts - 1) {
                 if (host.nowMs() + dialSpacingMs >= deadlineMs) return false
                 delay(dialSpacingMs) // the address on the new network may take a moment
             }
         }
         return false
+    }
+
+    private companion object {
+        /** Less than this left: a dial can't finish TCP + TLS + hello; answer instead. */
+        const val MIN_DIAL_LEFT_MS = 1_000L
     }
 
     private fun teardown(sendClose: Boolean) {
