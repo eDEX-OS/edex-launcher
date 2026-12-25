@@ -168,6 +168,8 @@ dependencies {
     implementation(project(":app:ui"))
     // eDEX: the GitHub build's self-updater (src/default)
     "defaultImplementation"("com.squareup.okhttp3:okhttp:5.5.1")
+    // eDEX Link: the SMS-database texts source (src/default/.../edex/link/sms) registers with the module.
+    "defaultImplementation"(project(":edex:link"))
     implementation(project(":data:weather"))
     implementation(project(":data:websites"))
     implementation(project(":data:widgets"))

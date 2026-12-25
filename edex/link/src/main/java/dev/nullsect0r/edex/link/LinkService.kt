@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
-// Foreground service (type connectedDevice) that will hold the eDEX Link session while paired.
-// Shell for now: the session and links arrive with PROTOCOL.md v1.
+// Foreground service (type connectedDevice) that holds the eDEX Link session while paired, with a silent
+// notification showing the connection state (and the laptop's battery once it reports it).
 package dev.nullsect0r.edex.link
 
 import android.app.Notification
@@ -54,7 +54,8 @@ class LinkService : Service() {
         is dev.nullsect0r.edex.link.net.LinkState.Unpaired -> getString(R.string.link_status_unpaired)
         is dev.nullsect0r.edex.link.net.LinkState.Offline -> getString(R.string.link_status_waiting)
         is dev.nullsect0r.edex.link.net.LinkState.Connecting -> "Connecting (${label(st.link)})…"
-        is dev.nullsect0r.edex.link.net.LinkState.Connected -> "Connected · " + label(st.active)
+        is dev.nullsect0r.edex.link.net.LinkState.Connected ->
+            listOf("Connected · " + label(st.active), LaptopStatus.state.value?.line.orEmpty()).filter { it.isNotEmpty() }.joinToString(" · ")
     }
 
     /** Keeps the persistent notification in step with the connection state. */
@@ -70,6 +71,13 @@ class LinkService : Service() {
         }
         scope.launch {
             LinkRuntime.features?.find?.laptopRinging?.collect { runCatching { LinkWidget.refresh(this@LinkService) } }
+        }
+        scope.launch {
+            // status.laptop: the laptop's battery in the notification and the widget.
+            LaptopStatus.state.collect {
+                getSystemService(NotificationManager::class.java).notify(NOTIFICATION_ID, notification(this@LinkService, statusText(LinkRuntime.state.value)))
+                runCatching { LinkWidget.refresh(this@LinkService) }
+            }
         }
     }
 

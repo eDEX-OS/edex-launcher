@@ -16,9 +16,13 @@ import androidx.core.app.NotificationManagerCompat
 object LinkPermissions {
     const val LOCAL_NETWORK = "android.permission.ACCESS_LOCAL_NETWORK"
     /** True when this build declares the SMS permissions (GitHub build); the Play build doesn't. */
-    fun smsAvailable(context: Context): Boolean = runCatching {
+    fun smsAvailable(context: Context): Boolean =
+        declared(context, Manifest.permission.READ_SMS) && dev.nullsect0r.edex.link.features.TextsRegistry.factory != null
+
+    /** Whether this build's manifest requests [permission] (the Play build lacks SMS and call-log ones). */
+    fun declared(context: Context, permission: String): Boolean = runCatching {
         val info = context.packageManager.getPackageInfo(context.packageName, PackageManager.GET_PERMISSIONS)
-        info.requestedPermissions?.contains(Manifest.permission.READ_SMS) == true
+        info.requestedPermissions?.contains(permission) == true
     }.getOrDefault(false)
 
     fun available(context: Context): List<LinkFeature> =
@@ -37,7 +41,11 @@ object LinkPermissions {
     }
 
     fun missingPermissions(context: Context, feature: LinkFeature): List<String> =
-        feature.permissions().filterNot { granted(context, it) }
+        feature.permissions().filter { declared(context, it) }.filterNot { granted(context, it) }
+
+    /** [LinkFeature.optional] permissions this build declares that aren't granted (never block "ready"). */
+    fun missingOptional(context: Context, feature: LinkFeature): List<String> =
+        feature.optional().filter { declared(context, it) }.filterNot { granted(context, it) }
 
     fun missingSpecial(context: Context, feature: LinkFeature): List<SpecialAccess> =
         feature.special.filterNot { granted(context, it) }
@@ -89,7 +97,8 @@ object LinkPermissions {
         LOCAL_NETWORK -> "Local network"
         Manifest.permission.POST_NOTIFICATIONS -> "Notifications"
         Manifest.permission.READ_PHONE_STATE -> "Phone (call state)"
-        Manifest.permission.READ_SMS, Manifest.permission.SEND_SMS, Manifest.permission.RECEIVE_SMS -> "SMS"
+        Manifest.permission.READ_CALL_LOG -> "Call log (caller's number)"
+        Manifest.permission.READ_SMS, Manifest.permission.SEND_SMS -> "SMS"
         Manifest.permission.CAMERA -> "Camera (pairing QR code)"
         else -> permission.substringAfterLast('.')
     }

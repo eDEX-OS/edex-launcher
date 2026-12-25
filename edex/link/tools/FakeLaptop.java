@@ -2,7 +2,9 @@
 // Test tool, not shipped. Make laptop.p12 with keytool (EC secp256r1, alias laptop, storepass changeit), then:
 //   java [-Ddrop=20000] [-Dport=47820] [-Drelay=wss://…] FakeLaptop.java   (prints the pairing URI; the emulator reaches it at 10.0.2.2)
 //   Commands, one per line, appended to ./cmd: clip <text> | ring true/false | dismiss <key> |
-//   action <key> <id> [text] | media | file <path> | dropat <bytes> | drop |
+//   action <key> <id> [text] | media | mediaseek | mediapause | mediaoff | file <path> | slow <ms> | cancel |
+//   dropat <bytes> | drop | threads | messages <thread> | read <thread> | sms <number> <text> | fileget <ref> |
+//   laptop <battery|null> <charging> |
 //   p2preq (link.p2p.request hotspot) | p2poffer <host> (link.p2p.offer p2p) | p2pclose | p2pcand <host> (candidates
 //   with a p2p list) | revoke (pair.revoke). Prints POLICY lines for every link.policy (v1.2 adaptive keepalive).
 // Minimal eDEX Link v1 laptop for testing the phone side (TLS server, pairing, hello, acks, link.use).
@@ -29,6 +31,7 @@ public class FakeLaptop {
     static Map<String, String[]> offers = new HashMap<>(); // xfer_id -> {name,size,sha}
     static Map<String, Long> received = new HashMap<>();
     static File outFile; static String outId; static long dropAt = -1; static long phoneHas = -1;
+    static volatile long slowMs = 0; static volatile String cancelled;
 
     static String b64(byte[] b) { return Base64.getUrlEncoder().withoutPadding().encodeToString(b); }
     static byte[] sha(byte[]... parts) throws Exception { MessageDigest d = MessageDigest.getInstance("SHA-256"); for (byte[] p : parts) d.update(p); return d.digest(); }
@@ -95,6 +98,17 @@ public class FakeLaptop {
                             reliable("file.offer", "{\"xfer_id\":\"" + outId + "\",\"name\":\"" + outFile.getName() + "\",\"size\":" + all.length + ",\"mime\":\"application/octet-stream\",\"sha256\":\"" + hex(sha(all)) + "\",\"mtime\":1}");
                             break;
                         }
+                        case "mediaseek": reliable("media.state", "{\"sessions\":[{\"id\":\"mpv\",\"app\":\"mpv\",\"title\":\"Laptop film\",\"artist\":\"Director\",\"album\":\"\",\"playing\":true,\"position_ms\":60000,\"duration_ms\":5400000,\"can\":[\"play\",\"pause\",\"next\",\"prev\",\"seek\"]}]}"); break;
+                        case "mediapause": reliable("media.state", "{\"sessions\":[{\"id\":\"mpv\",\"app\":\"mpv\",\"title\":\"Laptop film\",\"artist\":\"Director\",\"album\":\"\",\"playing\":false,\"position_ms\":61000,\"duration_ms\":5400000,\"can\":[\"play\",\"pause\",\"next\",\"prev\",\"seek\"]}]}"); break;
+                        case "mediaoff": reliable("media.state", "{\"sessions\":[]}"); break;
+                        case "slow": slowMs = Long.parseLong(a[1]); break;
+                        case "cancel": reliable("file.cancel", "{\"xfer_id\":\"" + outId + "\"}"); cancelled = outId; break;
+                        case "threads": reliable("text.threads.get", "{\"before\":null,\"limit\":20}"); break;
+                        case "messages": reliable("text.messages.get", "{\"thread\":\"" + a[1] + "\",\"before\":null,\"limit\":20}"); break;
+                        case "read": reliable("text.read", "{\"thread\":\"" + a[1] + "\"}"); break;
+                        case "sms": { String[] r = a[1].split(" ", 2); reliable("text.send", "{\"client_id\":\"c" + System.currentTimeMillis() + "\",\"addresses\":[\"" + r[0] + "\"],\"body\":\"" + r[1] + "\",\"attachments\":[]}"); break; }
+                        case "fileget": reliable("file.get", "{\"xfer_id\":\"" + String.format("%032x", System.nanoTime()) + "\",\"ref\":\"" + a[1] + "\"}"); break;
+                        case "laptop": { String[] r = a[1].split(" "); reliable("status.laptop", "{\"battery\":" + r[0] + ",\"charging\":" + (r.length > 1 ? r[1] : "false") + ",\"locked\":false}"); break; }
                         case "dropat": dropAt = Long.parseLong(a[1]); break;
                         case "drop": if (activeSock != null) activeSock.close(); break;
                         case "p2preq": send(activeOut, "{\"t\":\"link.p2p.request\",\"b\":{\"mode\":\"hotspot\"}}"); break;
@@ -110,9 +124,11 @@ public class FakeLaptop {
     static void sendFileFrom(OutputStream out, long offset) {
         new Thread(() -> { try {
             byte[] all = java.nio.file.Files.readAllBytes(outFile.toPath());
-            long off = offset;
+            long off = offset; String id = outId;
             while (off < all.length) {
-                int n = (int) Math.min(262144, all.length - off);
+                if (id.equals(cancelled)) { System.out.println("file send stopped (cancelled) at " + off); return; }
+                if (slowMs > 0) Thread.sleep(slowMs);
+                int n = (int) Math.min(slowMs > 0 ? 65536 : 262144, all.length - off);
                 binary(out, "{\"xfer_id\":\"" + outId + "\",\"offset\":" + off + "}", all, (int) off, n);
                 off += n;
                 if (dropAt > 0 && off >= dropAt) { System.out.println("DROP mid-transfer at " + off); dropAt = -1; activeSock.close(); return; }
@@ -199,6 +215,7 @@ public class FakeLaptop {
                     case "file.accept": phoneHas = Long.parseLong(field(json, "offset")); sendFileFrom(out, phoneHas); break;
                     case "file.progress": if (field(json, "xfer_id").equals(outId)) phoneHas = Long.parseLong(field(json, "received")); break;
                     case "file.done": System.out.println("PHONE file.done " + json); break;
+                    case "file.cancel": cancelled = field(json, "xfer_id"); System.out.println("PHONE file.cancel " + cancelled); break;
                     default: break;
                 }
             }

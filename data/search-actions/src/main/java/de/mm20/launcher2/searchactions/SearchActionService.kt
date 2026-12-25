@@ -89,6 +89,8 @@ internal class SearchActionServiceImpl(
                 }
             }
 
+            results += EdexSearchActionHooks.build(context, query) // eDEX: after the regular actions
+
             results.toImmutableList()
         }
     }

@@ -329,7 +329,9 @@ class SearchVM : ViewModel(), KoinComponent {
                                 articleResults.isNotEmpty() -> articleResults.first()
                                 websiteResults.isNotEmpty() -> websiteResults.first()
                                 fileResults.isNotEmpty() -> fileResults.first()
-                                searchActionResults.isNotEmpty() -> searchActionResults.first()
+                                // eDEX: Link actions (send clipboard, ring laptop) never run from Enter
+                                searchActionResults.any { it !is de.mm20.launcher2.ui.edex.link.LinkSearchAction } ->
+                                    searchActionResults.first { it !is de.mm20.launcher2.ui.edex.link.LinkSearchAction }
                                 else -> null
                             }
                         } else {

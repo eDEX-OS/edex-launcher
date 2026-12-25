@@ -37,7 +37,7 @@ object LinkRuntime {
             onBinary = { h, d -> f.onBinary(h, d) },
             features = { f.announced() },
             onReset = { f.onReset(); status?.resend() },
-            onLinks = { f.onLinksChanged(manager?.session?.active != null) },
+            onLinks = { val up = manager?.session?.active != null; f.onLinksChanged(up); status?.onLinksChanged(up) },
             transferActive = { f.files.busy() },
             onRevoked = { scope.launch { unpair(app, notifyLaptop = false) } },
         )
