@@ -42,6 +42,39 @@ class AetherisException(val status: Int, message: String) : Exception(message)
 /** One server-sent event. */
 data class SseEvent(val id: Long?, val event: String?, val data: JsonObject)
 
+/**
+ * Line-by-line server-sent-events parser: `id:`, `event:` and `data:` fields (several data lines join with
+ * newlines), `:` comments ignored, a blank line dispatches the event when its data is a JSON object.
+ */
+internal class SseParser {
+    private var id: Long? = null
+    private var event: String? = null
+    private val data = StringBuilder()
+
+    /** Feeds one line (without its terminator); returns the event a blank line completes, if any. */
+    fun line(line: String): SseEvent? {
+        when {
+            line.isEmpty() -> {
+                var out: SseEvent? = null
+                if (data.isNotEmpty()) {
+                    val el: JsonElement? = runCatching { Json.parseToJsonElement(data.toString()) }.getOrNull()
+                    if (el is JsonObject) out = SseEvent(id, event, el)
+                }
+                id = null; event = null; data.clear()
+                return out
+            }
+            line.startsWith(":") -> {}
+            line.startsWith("id:") -> id = line.substring(3).trim().toLongOrNull()
+            line.startsWith("event:") -> event = line.substring(6).trim()
+            line.startsWith("data:") -> {
+                if (data.isNotEmpty()) data.append('\n')
+                data.append(line.substring(5).trimStart())
+            }
+        }
+        return null
+    }
+}
+
 class AetherisClient(private val store: AetherisStore) {
     private val http = HttpClient(OkHttp) {
         install(HttpTimeout) {
@@ -214,27 +247,10 @@ class AetherisClient(private val store: AetherisStore) {
                 throw AetherisException(resp.status.value, "stream ${resp.status.value}")
             }
             val ch = resp.bodyAsChannel()
-            var id: Long? = null
-            var event: String? = null
-            val data = StringBuilder()
+            val parser = SseParser()
             while (true) {
                 val line = ch.readUTF8Line() ?: break
-                when {
-                    line.isEmpty() -> {
-                        if (data.isNotEmpty()) {
-                            val el: JsonElement? = runCatching { Json.parseToJsonElement(data.toString()) }.getOrNull()
-                            if (el is JsonObject) onEvent(SseEvent(id, event, el))
-                        }
-                        id = null; event = null; data.clear()
-                    }
-                    line.startsWith(":") -> {}
-                    line.startsWith("id:") -> id = line.substring(3).trim().toLongOrNull()
-                    line.startsWith("event:") -> event = line.substring(6).trim()
-                    line.startsWith("data:") -> {
-                        if (data.isNotEmpty()) data.append('\n')
-                        data.append(line.substring(5).trimStart())
-                    }
-                }
+                parser.line(line)?.let { onEvent(it) }
             }
         }
     }
