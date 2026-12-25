@@ -78,7 +78,6 @@ import de.mm20.launcher2.ui.launcher.transitions.HandleEnterHomeTransition
 import de.mm20.launcher2.ui.locals.LocalGridSettings
 import de.mm20.launcher2.ui.locals.LocalWindowSize
 import de.mm20.launcher2.ui.overlays.Overlay
-import de.mm20.launcher2.ui.theme.transparency.transparency
 import kotlin.math.pow
 
 
@@ -265,7 +264,9 @@ fun ItemPopup(origin: IntRect, searchable: Searchable, onDismissRequest: () -> U
         ) {
             LauncherCard(
                 elevation = 8.dp * p,
-                backgroundOpacity = MaterialTheme.transparency.elevatedSurface,
+                // eDEX: opaque. The popup floats over other results; with a semi-transparent scheme
+                // (elevatedSurface 0.85, used by the eDEX looks) their labels showed through its text.
+                backgroundOpacity = 1f,
                 modifier = Modifier
                     .placeOverlay(
                         origin.translate(

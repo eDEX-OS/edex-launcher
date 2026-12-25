@@ -5,5 +5,7 @@
     <application>
         <receiver android:name="de.mm20.launcher2.ui.edex.DebugAetherisNotify" android:exported="true"
             android:permission="android.permission.DUMP" />
+        <receiver android:name="de.mm20.launcher2.ui.edex.DebugLook" android:exported="true"
+            android:permission="android.permission.DUMP" />
     </application>
 </manifest>

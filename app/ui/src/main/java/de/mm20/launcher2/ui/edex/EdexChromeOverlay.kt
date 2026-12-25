@@ -35,6 +35,7 @@ import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.graphics.toArgb
 import de.mm20.launcher2.preferences.edex.EdexChrome
 import dev.nullsect0r.edex.wallpaper.EdexWallpaperPrefs
@@ -50,10 +51,14 @@ import java.util.Locale
 fun BoxScope.EdexChromeOverlay() {
     val settings: EdexLookSettings = koinInject()
     val chrome by settings.chrome.collectAsState(EdexChrome())
-    val accent = MaterialTheme.colorScheme.primary
+    val scheme = MaterialTheme.colorScheme
     val ctx = LocalContext.current
-    val bgArgb = MaterialTheme.colorScheme.background.toArgb()
-    val accentArgb = accent.toArgb()
+    val bgArgb = scheme.background.toArgb()
+    val accentArgb = scheme.primary.toArgb()
+    // The chrome sits over the wallpaper and the search scrim, not over a themed surface. A light
+    // scheme's primary is a dark tone that vanishes there; its inversePrimary is the light tone, which
+    // reads like the dark schemes' accent (with the HUD's shadow behind it).
+    val accent = if (scheme.background.luminance() > 0.5f) scheme.inversePrimary else scheme.primary
     LaunchedEffect(bgArgb, accentArgb) {
         withContext(Dispatchers.IO) { EdexWallpaperPrefs.setColors(ctx, bgArgb, accentArgb) }
     }
