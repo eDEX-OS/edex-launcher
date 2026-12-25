@@ -1,1 +1,34 @@
-<p><i>Kvaesitso</i> is a launcher application for Android which replaces the device's default home screen. It has been built from scratch, meaning it is not based on the AOSP launcher (like many other third party launchers) nor does it try to recreate this launcher. Instead, <i>Kvæsitso</i> follows its own concepts.</i><p>The main feature is a global search which does not only let you search on device for apps, contacts, and calendar events, but also on web services like Wikipedia or your Nextcloud Instance. Additionally it includes some useful tools, for example a calculator and a unit converter. You are looking for a document or an information? Just search for it and <i>Kvæsitso</i> shows you the fastest way to it.</p>
+eDEX Launcher brings the look of the eDEX desktop to your phone: a fast, search-first home screen with sci-fi chrome you can dial up or switch off.
+
+LOOKS
+• Hybrid: the eDEX identity on a practical home screen, with angled panels and glowing corner frames
+• Classic eDEX: monospace type, scanlines and a live system strip (memory, battery, uptime)
+• Modern: rounded frosted panels with colours taken from your wallpaper
+• Minimal: flat and opaque, no blur or extra effects
+• Stock: the plain launcher underneath
+Change anything and it's kept as "<look> (custom)", with one tap to reset.
+
+THEMES
+13 colour themes shared with the eDEX desktop: eDEX, Amber, Apollo, Blade, Cyborg, Horizon, Interstellar, Matrix, Navy, Nord, Purple, Red and Tron. Every screen follows the theme.
+
+LIVE BACKGROUNDS
+Original animated backgrounds tinted with your theme: eDEX grid, glyph rain, horizon and starfield, or your own picture. They move with your gestures and stop rendering when hidden.
+
+ICONS
+Use any icon pack you have installed, or tint every icon in your theme's accent colour.
+
+SEARCH EVERYTHING
+Apps, contacts, calendar, files, settings shortcuts, a calculator and unit converter, Wikipedia and web searches, from one search bar. Widgets, gestures, favourites and a dock are built in.
+
+AETHERIS (OPTIONAL)
+If you run Aetheris, pair the launcher with it to ask from the search bar, chat on your home screen and see your agents' status in a widget. Nothing is sent anywhere unless you pair.
+
+EDEX LINK (OPTIONAL)
+Pair the launcher with your computer running eDEX and they work as one: your phone's notifications on the desktop with replies and dismiss, call alerts, the clipboard both ways, files shared in either direction, find your phone from the desktop (or ring the desktop from the phone), media controls and a home screen widget. It connects by itself over your Wi-Fi, Bluetooth, Tailscale or an encrypted relay, always end-to-end encrypted, and only sends what you switch on. Nothing is sent unless you pair.
+
+ABOUT THIS BUILD
+The F-Droid build has no SMS or call-log permissions and no built-in updater: updates come through F-Droid. (Syncing text messages from the phone's SMS database is only in the GitHub build.)
+
+OPEN SOURCE
+eDEX Launcher is free software (AGPL-3.0-or-later), based on Kvaesitso by MM20 (GPL-3.0-or-later). Not affiliated with or endorsed by the Kvaesitso project.
+Source code: https://github.com/eDEX-OS/edex-launcher

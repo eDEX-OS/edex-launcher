@@ -1,1 +1,1 @@
-A search-focused, free and open source launcher for Android
+A search-first home screen with the eDEX look: themes, live backgrounds, HUD.
