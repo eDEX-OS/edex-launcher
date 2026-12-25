@@ -13,6 +13,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.systemBarsPadding
+import androidx.compose.material3.LocalTextStyle
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -26,8 +27,10 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Shadow
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
@@ -58,7 +61,8 @@ fun BoxScope.EdexChromeOverlay() {
     if (chrome.scanlines) {
         Canvas(Modifier.fillMaxSize()) {
             val step = 3.dp.toPx()
-            val c = Color.Black.copy(alpha = 0.16f)
+            // Light enough not to dim the home-screen text underneath.
+            val c = Color.Black.copy(alpha = 0.08f)
             var y = 0f
             while (y < size.height) {
                 drawLine(c, Offset(0f, y), Offset(size.width, y), strokeWidth = 1f)
@@ -113,14 +117,17 @@ fun BoxScope.EdexChromeOverlay() {
                 .systemBarsPadding()
                 .padding(horizontal = 24.dp, vertical = 14.dp)
         ) {
+            // Decorative: TalkBack should not read the raw "EDEX // MEM …" string as a focus stop.
             Text(
                 line,
-                modifier = Modifier.fillMaxWidth(),
+                modifier = Modifier.fillMaxWidth().clearAndSetSemantics {},
                 textAlign = TextAlign.Center,
                 color = accent.copy(alpha = 0.85f),
                 fontFamily = FontFamily.Monospace,
                 fontSize = 11.sp,
                 letterSpacing = 1.sp,
+                // Keeps the strip legible over picture/video/animated wallpapers.
+                style = LocalTextStyle.current.copy(shadow = Shadow(Color.Black.copy(alpha = 0.8f), blurRadius = 4f)),
             )
         }
     }
