@@ -10,6 +10,20 @@ The phone member of the eDEX family: a search-first Android launcher with the eD
 - Source: https://github.com/eDEX-OS/edex-launcher
 - Desktop sibling: eDEX-DE
 
+## eDEX features
+
+What eDEX Launcher adds on top of Kvaesitso, with how-to guides:
+
+- [eDEX Link](docs/docs/user-guide/edex/link.md): pair the phone with eDEX on your laptop for notifications,
+  calls, files, clipboard, find my phone and media, end-to-end encrypted.
+- [Aetheris](docs/docs/user-guide/edex/aetheris.md): ask your Aetheris from the search bar, chat, a status
+  widget on the home screen and notifications.
+- [Updates](docs/docs/user-guide/edex/updates.md): how the GitHub build updates itself, and how that differs
+  from Google Play.
+- [Looks and backgrounds](docs/docs/user-guide/edex/looks.md): ready-made looks, eDEX colour schemes, live
+  backgrounds and icon options.
+- [Troubleshooting](docs/docs/user-guide/edex/troubleshooting.md): fixes for the most common problems.
+
 ## Building
 
 ```

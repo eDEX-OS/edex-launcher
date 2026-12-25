@@ -19,6 +19,7 @@ All new code lives in `edex/*` modules. Every touched upstream file is listed he
 | `app/ui/.../launcher/scaffold/LauncherScaffold.kt` | `LaunchedEffect` feeding scaffold drag offset to `EdexParallax` (wallpaper offsets) | M2 gesture parallax |
 | `docs/docs/user-guide/customization/themed-icons.md` | dropped one named icon-pack example | product rule: general icon-pack support only, no specific pack named |
 | `docs/.vitepress/config.mts` | `srcExclude: ['RELEASING.md']` | maintainer release notes (new: `docs/RELEASING.md`, `scripts/edex-release*.sh`) stay off the docs site |
+| `docs/docs/user-guide/sidebar.ts`, `readme.md` | "eDEX features" sidebar group and readme section | user docs for eDEX features (new: `docs/docs/user-guide/edex/*.md`) |
 | `settings.gradle.kts`, `app/ui/build.gradle.kts` | include/depend on `:edex:aetheris` | M4 Aetheris module |
 | `app/ui/src/main/AndroidManifest.xml` | `AetherisActivity` (chat action + `aetheris://pair` link) | M4 pairing + chat |
 | `app/ui/.../settings/integrations/IntegrationsSettingsScreen.kt` | Aetheris entry (1 line) | M4 |
