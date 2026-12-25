@@ -1,7 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 // eDEX Link settings: pairing (QR + companion association), features with a per-feature permissions flow,
-// permission status, the connection service and transport switches. Pairing itself and the session wait for
-// PROTOCOL.md v1 from eDEX-DE.
+// permission status, the notification app list, the connection service and transport switches.
 package de.mm20.launcher2.ui.edex.link
 
 import android.app.Activity
@@ -185,25 +184,33 @@ fun LinkSettingsScreen() {
     )
     if (pickApps) {
         val blocked by settings.blockedApps.collectAsState()
-        val apps = remember {
-            val pm = context.packageManager
-            pm.queryIntentActivities(android.content.Intent(android.content.Intent.ACTION_MAIN).addCategory(android.content.Intent.CATEGORY_LAUNCHER), 0)
-                .map { it.activityInfo.packageName to it.loadLabel(pm).toString() }
-                .filter { it.first != context.packageName }.distinctBy { it.first }.sortedBy { it.second.lowercase() }
-        }
+        val allowed by settings.allowedApps.collectAsState()
+        val mode by settings.notifMode.collectAsState()
+        val apps = remember { notifyingApps(context, settings.seenApps) }
         AlertDialog(
             onDismissRequest = { pickApps = false },
             title = { Text("Notifications on the laptop") },
             text = {
-                androidx.compose.foundation.lazy.LazyColumn(Modifier.height(420.dp)) {
-                    items(apps.size) { i ->
-                        val (pkg, label) = apps[i]
-                        androidx.compose.foundation.layout.Row(
-                            Modifier.padding(vertical = 4.dp),
-                            verticalAlignment = androidx.compose.ui.Alignment.CenterVertically,
-                        ) {
-                            Text(label, modifier = Modifier.weight(1f))
-                            androidx.compose.material3.Switch(pkg !in blocked, { settings.setAppMirrored(pkg, it) })
+                androidx.compose.foundation.layout.Column {
+                    for (m in dev.nullsect0r.edex.link.NotifMode.entries) androidx.compose.foundation.layout.Row(
+                        Modifier.padding(vertical = 2.dp),
+                        verticalAlignment = androidx.compose.ui.Alignment.CenterVertically,
+                    ) {
+                        androidx.compose.material3.RadioButton(mode == m, { settings.setNotifMode(m) })
+                        Text(m.label, style = MaterialTheme.typography.bodyMedium)
+                    }
+                    androidx.compose.foundation.lazy.LazyColumn(Modifier.height(380.dp).padding(top = 8.dp)) {
+                        items(apps.size) { i ->
+                            val (pkg, label) = apps[i]
+                            androidx.compose.foundation.layout.Row(
+                                Modifier.padding(vertical = 4.dp),
+                                verticalAlignment = androidx.compose.ui.Alignment.CenterVertically,
+                            ) {
+                                Text(label, modifier = Modifier.weight(1f))
+                                androidx.compose.material3.Switch(
+                                    dev.nullsect0r.edex.link.NotifFilter.mirrored(pkg, mode, blocked, allowed),
+                                    { settings.setAppMirrored(pkg, it) })
+                            }
                         }
                     }
                 }
@@ -277,6 +284,8 @@ fun LinkSettingsScreen() {
                         onClick = { find?.toggleLaptopRing() })
                     Preference(title = "Send clipboard to the laptop",
                         onClick = { context.startActivity(android.content.Intent(context, dev.nullsect0r.edex.link.SendClipboardActivity::class.java)) })
+                    Preference(title = "Send files to the laptop", summary = "Also from the \"Send to laptop\" quick-settings tile",
+                        onClick = { context.startActivity(android.content.Intent(context, dev.nullsect0r.edex.link.SendFileActivity::class.java)) })
                 }
                 if (p != null) {
                     Preference(
@@ -337,7 +346,9 @@ fun LinkSettingsScreen() {
                     )
                     if (on && !ready) Preference(title = "Grant for ${f.title}", onClick = { step = nextStep(context, f) })
                     if (f == LinkFeature.Notifications && on) Preference(
-                        title = "Choose apps", summary = "Every app is mirrored unless you switch it off here",
+                        title = "Choose apps",
+                        summary = if (settings.notifMode.collectAsState().value == dev.nullsect0r.edex.link.NotifMode.OnlyAllowed)
+                            "Only the apps you switch on are mirrored" else "Every app is mirrored unless you switch it off here",
                         onClick = { pickApps = true },
                     )
                 }
@@ -366,4 +377,26 @@ fun LinkSettingsScreen() {
             }
         }
     }
+}
+
+/**
+ * Apps that can post notifications, not only ones with a launcher icon: launcher apps, apps that request
+ * POST_NOTIFICATIONS, apps with a notification showing now, and apps eDEX Link has seen posting.
+ */
+private fun notifyingApps(context: Context, seen: Set<String>): List<Pair<String, String>> {
+    val pm = context.packageManager
+    val pkgs = linkedSetOf<String>()
+    pm.queryIntentActivities(android.content.Intent(android.content.Intent.ACTION_MAIN).addCategory(android.content.Intent.CATEGORY_LAUNCHER), 0)
+        .forEach { pkgs += it.activityInfo.packageName }
+    runCatching {
+        pm.getInstalledPackages(android.content.pm.PackageManager.GET_PERMISSIONS)
+            .filter { it.requestedPermissions?.contains("android.permission.POST_NOTIFICATIONS") == true }
+            .forEach { pkgs += it.packageName }
+    }
+    de.mm20.launcher2.notifications.NotificationHooks.active().forEach { pkgs += it.packageName }
+    pkgs += seen
+    pkgs -= setOf(context.packageName, "android", "com.android.systemui")
+    return pkgs.mapNotNull { p ->
+        runCatching { p to pm.getApplicationLabel(pm.getApplicationInfo(p, 0)).toString() }.getOrNull()
+    }.sortedBy { it.second.lowercase() }
 }

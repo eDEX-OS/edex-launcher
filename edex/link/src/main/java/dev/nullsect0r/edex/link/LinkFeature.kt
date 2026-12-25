@@ -14,7 +14,7 @@ enum class SpecialAccess { NotificationListener, NotificationPolicy, BatteryOpti
 enum class LinkFeature(
     val title: String,
     val why: String,
-    /** Runtime permissions for this device's SDK level. */
+    /** Runtime permissions for this device's SDK level (ones this build doesn't declare are skipped). */
     val permissions: () -> List<String>,
     val special: List<SpecialAccess> = emptyList(),
     /** Only in builds that declare the SMS permissions (the GitHub build). */
@@ -43,26 +43,26 @@ enum class LinkFeature(
     ),
     Calls(
         "Call alerts",
-        "Shows incoming calls on the laptop (ringing state only; the caller's name comes from the dialer's notification).",
-        { listOf(Manifest.permission.READ_PHONE_STATE) },
+        "Shows incoming calls on the laptop. The caller's name comes from the dialer's notification; the GitHub build also sends the number (call log).",
+        { listOf(Manifest.permission.READ_PHONE_STATE, Manifest.permission.READ_CALL_LOG) },
         defaultOn = true,
     ),
     FindPhone(
         "Find my phone",
-        "Lets the laptop ring your phone at full volume, even in Do Not Disturb.",
+        "Lets the laptop ring your phone at full volume as an alarm (heard in priority-only Do Not Disturb). On Android 14 and older, Do Not Disturb access lets it ring through total silence too.",
         { emptyList() },
         special = listOf(SpecialAccess.NotificationPolicy),
         defaultOn = true,
     ),
     Files("Files", "Send files both ways; received files go to Download/eDEX Link.", { emptyList() }, defaultOn = true),
     Clipboard("Clipboard", "Laptop → phone automatically; phone → laptop from a tile or the share sheet.", { emptyList() }, defaultOn = true),
-    Battery("Battery and status", "Shares battery level, charging and network with eDEX.", { emptyList() }, defaultOn = true),
+    Battery("Battery and status", "Shares battery, network, signal, carrier, Do Not Disturb and ringer mode with eDEX, and shows the laptop's battery here.", { emptyList() }, defaultOn = true),
     Media("Media control", "Control the phone's media from eDEX and the laptop's from the phone.", { emptyList() },
         special = listOf(SpecialAccess.NotificationListener), defaultOn = true),
     Sms(
         "Texts from the phone's SMS database",
-        "Fallback for texts when Google Messages pairing on the laptop isn't used: reads and sends SMS directly.",
-        { listOf(Manifest.permission.READ_SMS, Manifest.permission.SEND_SMS, Manifest.permission.RECEIVE_SMS) },
+        "Fallback for texts when Google Messages pairing on the laptop isn't used: reads SMS and MMS and sends SMS directly. Contact names are added when Contacts access is already granted.",
+        { listOf(Manifest.permission.READ_SMS, Manifest.permission.SEND_SMS) },
         smsOnly = true,
     );
 }

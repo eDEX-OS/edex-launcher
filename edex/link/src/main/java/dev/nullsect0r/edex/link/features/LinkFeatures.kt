@@ -19,7 +19,12 @@ class LinkFeatures(private val context: Context, private val session: LinkSessio
     val clip = ClipSync(context, session) { on(LinkFeature.Clipboard) }
     val files = FileTransfers(context, session) { on(LinkFeature.Files) }
     val media = MediaBridge(context, session) { on(LinkFeature.Media) }
-    val texts = SmsTexts(context, session) { on(LinkFeature.Sms) }
+    /** SMS-database texts: registered by the GitHub build only (see [TextsRegistry]). */
+    val texts: TextsSource = TextsRegistry.create(TextsHost(context, session,
+        enabled = { on(LinkFeature.Sms) },
+        offer = { uri, id, name, mime -> files.share(uri, xferId = id, displayName = name, mimeType = mime, notify = false) },
+        reject = { id -> files.reject(id, "declined") },
+    ))
 
     /** What hello announces: implemented features the user has turned on. */
     fun announced(): List<String> = buildList {
@@ -54,11 +59,16 @@ class LinkFeatures(private val context: Context, private val session: LinkSessio
             env.t == "find.ring" -> if (on(LinkFeature.FindPhone)) find.set(b["on"]?.jsonPrimitive?.content == "true")
             env.t == "find.state" -> find.onLaptopState(b["ringing"]?.jsonPrimitive?.content == "true")
             env.t == "clip.set" -> clip.onSet(b)
+            env.t == "file.get" -> {
+                val id = b["xfer_id"]?.jsonPrimitive?.content; val ref = b["ref"]?.jsonPrimitive?.content
+                if (id == null || ref == null || !texts.fileGet(id, ref)) files.reject(id ?: return, "declined")
+            }
             env.t.startsWith("file.") -> files.handle(env.t, b)
             env.t == "media.state" -> media.showLaptop(b)
             env.t == "media.control" -> if (on(LinkFeature.Media)) media.control(b)
             env.t.startsWith("text.") -> texts.handle(env.t, b)
-            else -> {} // status.laptop …: shown in later UI
+            env.t == "status.laptop" -> dev.nullsect0r.edex.link.LaptopStatus.update(b)
+            else -> {}
         }
     }
 

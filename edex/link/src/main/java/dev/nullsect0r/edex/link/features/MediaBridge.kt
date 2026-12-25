@@ -1,9 +1,12 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 // Media control (PROTOCOL §9.7): the phone's media sessions → media.state (via the launcher's notification
 // listener, which grants access to active sessions); media.control from the laptop drives them. The
-// laptop's players (media.state from the laptop) show as a notification with prev / play-pause / next.
+// laptop's players (media.state from the laptop) show as one MediaStyle notification backed by our own
+// MediaSession (title, artist, prev / play-pause / next, seek when the player allows it); its buttons send
+// media.control. Our session is skipped when the phone's sessions are reported, so nothing echoes back.
 package dev.nullsect0r.edex.link.features
 
+import android.app.Notification
 import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.app.PendingIntent
@@ -11,13 +14,15 @@ import android.content.BroadcastReceiver
 import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
+import android.graphics.drawable.Icon
 import android.media.MediaMetadata
+import android.media.session.MediaSession
 import android.media.session.MediaController
 import android.media.session.MediaSessionManager
 import android.media.session.PlaybackState
 import android.os.Handler
 import android.os.Looper
-import androidx.core.app.NotificationCompat
+import android.os.SystemClock
 import dev.nullsect0r.edex.link.net.LinkSession
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonNull
@@ -54,7 +59,7 @@ class MediaBridge(private val context: Context, private val session: LinkSession
         runCatching { msm.removeOnActiveSessionsChangedListener(sessionsListener) }
         controllers.forEach { it.unregisterCallback(callback) }
         controllers = emptyList()
-        context.getSystemService(NotificationManager::class.java).cancel(NOTIFICATION_ID)
+        main.post { hideLaptop() }
     }
 
     private fun rebind(list: List<MediaController>) {
@@ -110,36 +115,88 @@ class MediaBridge(private val context: Context, private val session: LinkSession
         }
     }
 
-    /** The laptop's players → a compact notification with controls. */
-    fun showLaptop(b: JsonObject) {
-        val nm = context.getSystemService(NotificationManager::class.java)
-        val s = (b["sessions"] as? JsonArray)?.firstOrNull()?.jsonObject
-        if (s == null || !enabled()) { nm.cancel(NOTIFICATION_ID); return }
-        laptopSession = s["id"]?.jsonPrimitive?.content
-        nm.createNotificationChannel(NotificationChannel(CHANNEL, "Laptop media", NotificationManager.IMPORTANCE_LOW))
-        fun action(a: String, code: Int) = PendingIntent.getBroadcast(context, code,
-            Intent(context, ControlReceiver::class.java).putExtra("action", a), PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
-        val playing = s["playing"]?.jsonPrimitive?.content == "true"
-        nm.notify(NOTIFICATION_ID, NotificationCompat.Builder(context, CHANNEL)
-            .setSmallIcon(android.R.drawable.ic_media_play)
-            .setContentTitle(s["title"]?.jsonPrimitive?.content ?: "Laptop")
-            .setContentText(listOfNotNull(s["artist"]?.jsonPrimitive?.content?.takeIf { it.isNotBlank() }, "on the laptop").joinToString(" · "))
-            .setSilent(true).setOngoing(playing)
-            .addAction(android.R.drawable.ic_media_previous, "Previous", action("prev", 11))
-            .addAction(if (playing) android.R.drawable.ic_media_pause else android.R.drawable.ic_media_play, if (playing) "Pause" else "Play", action("toggle", 12))
-            .addAction(android.R.drawable.ic_media_next, "Next", action("next", 13))
-            .build())
+    // ---- laptop → phone: a MediaStyle notification backed by a MediaSession ---------------------------
+
+    private var laptopSession: MediaSession? = null
+    private var laptopPrevious: List<LaptopMediaModel> = emptyList()
+    private var shown: LaptopMediaModel? = null
+
+    private val laptopCallback = object : MediaSession.Callback() {
+        override fun onPlay() = sendControl("play")
+        override fun onPause() = sendControl("pause")
+        override fun onSkipToNext() = sendControl("next")
+        override fun onSkipToPrevious() = sendControl("prev")
+        override fun onSeekTo(pos: Long) = sendControl("seek", pos)
+        override fun onStop() = sendControl("pause")
     }
 
-    private var laptopSession: String? = null
+    private fun sendControl(action: String, position: Long? = null) {
+        val id = shown?.id ?: return
+        session.send("media.control", buildJsonObject {
+            put("id", JsonPrimitive(id)); put("action", JsonPrimitive(action))
+            put("position_ms", position?.let { JsonPrimitive(it) } ?: JsonNull)
+        })
+    }
 
+    /** media.state from the laptop: show the most recent playing session (one notification). */
+    fun showLaptop(b: JsonObject) = main.post {
+        val now = LaptopMedia.parse(b)
+        val pick = if (enabled()) LaptopMedia.pick(laptopPrevious, now, shown?.id) else null
+        laptopPrevious = now
+        if (pick == null) { hideLaptop(); return@post }
+        shown = pick
+        val ms = laptopSession ?: MediaSession(context, "edexlink-laptop").also { it.setCallback(laptopCallback, main); laptopSession = it }
+        ms.setMetadata(MediaMetadata.Builder()
+            .putString(MediaMetadata.METADATA_KEY_TITLE, pick.title.ifBlank { pick.app.ifBlank { "Laptop" } })
+            .putString(MediaMetadata.METADATA_KEY_ARTIST, pick.artist)
+            .putString(MediaMetadata.METADATA_KEY_ALBUM, pick.album)
+            .putLong(MediaMetadata.METADATA_KEY_DURATION, if (pick.canSeek) pick.durationMs else -1L)
+            .build())
+        ms.setPlaybackState(PlaybackState.Builder()
+            .setActions(pick.sessionActions)
+            .setState(if (pick.playing) PlaybackState.STATE_PLAYING else PlaybackState.STATE_PAUSED, pick.positionMs,
+                if (pick.playing) 1f else 0f, SystemClock.elapsedRealtime())
+            .build())
+        ms.isActive = true
+
+        val nm = context.getSystemService(NotificationManager::class.java)
+        nm.createNotificationChannel(NotificationChannel(CHANNEL, "Laptop media", NotificationManager.IMPORTANCE_LOW))
+        fun intent(a: String, code: Int) = PendingIntent.getBroadcast(context, code,
+            Intent(context, ControlReceiver::class.java).putExtra("action", a), PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
+        val n = Notification.Builder(context, CHANNEL)
+            .setSmallIcon(android.R.drawable.ic_media_play)
+            .setContentTitle(pick.title.ifBlank { "Laptop" })
+            .setContentText(pick.subtitle)
+            .setSubText(pick.app.ifBlank { null })
+            .setOngoing(pick.playing)
+            .setOnlyAlertOnce(true)
+            .setVisibility(Notification.VISIBILITY_PUBLIC)
+            .setCategory(Notification.CATEGORY_TRANSPORT)
+        pick.buttons.forEachIndexed { i, a ->
+            val (icon, label) = when (a) {
+                "prev" -> android.R.drawable.ic_media_previous to "Previous"
+                "next" -> android.R.drawable.ic_media_next to "Next"
+                "pause" -> android.R.drawable.ic_media_pause to "Pause"
+                else -> android.R.drawable.ic_media_play to "Play"
+            }
+            n.addAction(Notification.Action.Builder(Icon.createWithResource(context, icon), label, intent(a, 11 + i)).build())
+        }
+        n.setStyle(Notification.MediaStyle().setMediaSession(ms.sessionToken)
+            .setShowActionsInCompactView(*pick.buttons.indices.toList().toIntArray()))
+        nm.notify(NOTIFICATION_ID, n.build())
+    }
+
+    private fun hideLaptop() {
+        shown = null
+        context.getSystemService(NotificationManager::class.java).cancel(NOTIFICATION_ID)
+        laptopSession?.run { isActive = false; release() }
+        laptopSession = null
+    }
+
+    /** Notification buttons (Android 12 and older use these; newer ones drive the MediaSession). */
     class ControlReceiver : BroadcastReceiver() {
         override fun onReceive(context: Context, intent: Intent) {
-            val me = instance ?: return
-            me.session.send("media.control", buildJsonObject {
-                put("id", me.laptopSession?.let { JsonPrimitive(it) } ?: JsonNull)
-                put("action", JsonPrimitive(intent.getStringExtra("action") ?: "toggle")); put("position_ms", JsonNull)
-            })
+            instance?.sendControl(intent.getStringExtra("action") ?: "toggle")
         }
     }
 

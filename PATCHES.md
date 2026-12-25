@@ -40,3 +40,7 @@ All new code lives in `edex/*` modules. Every touched upstream file is listed he
 | `app/ui/.../launcher/SharedLauncherActivity.kt` | `EdexUpdates.controller?.autoCheck()` | daily background check |
 | `app/ui/.../launcher/widgets/clock/ClockWidget.kt` (0.1.5) | clock column height measured; `StatusCardSlot` places the card | status widget position |
 | `core/preferences/.../Module.kt` (0.1.5) | `EdexLookBackup` registered as Backupable | eDEX settings in backups |
+| `data/search-actions/.../SearchActionService.kt` | `EdexSearchActionHooks.build()` results added per query (1 line) | eDEX Link search actions "Send clipboard / Ring laptop / Send file to laptop" while paired (new: `data/search-actions/.../EdexSearchActionHooks.kt`, `app/ui/.../ui/edex/link/LinkSearchActions.kt`) |
+| `app/ui/.../launcher/SharedLauncherActivity.kt` | `LinkSearchActions.register()` (1 line) | eDEX Link search actions |
+| `app/app/build.gradle.kts` (0.2.2) | `defaultImplementation(project(":edex:link"))` | the SMS-database texts source lives in the GitHub flavour only (new: `app/app/src/default/java/dev/nullsect0r/edex/link/sms/*`, provider in `src/default/AndroidManifest.xml`); Play/F-Droid carry neither code nor SMS/call-log permissions |
+| `app/app/src/default/AndroidManifest.xml` (0.2.2) | `READ_CALL_LOG` added, `RECEIVE_SMS` dropped (ContentObserver covers new messages), `LinkTextsInit` provider | caller number on call alerts; SMS fallback registration |

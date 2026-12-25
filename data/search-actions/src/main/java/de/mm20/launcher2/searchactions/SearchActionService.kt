@@ -82,6 +82,8 @@ internal class SearchActionServiceImpl(
                 }
             }
 
+            results += EdexSearchActionHooks.build(context, query) // eDEX
+
             for (builder in it) {
                 val result = builder.build(context, classificationResult)
                 if (result != null) {

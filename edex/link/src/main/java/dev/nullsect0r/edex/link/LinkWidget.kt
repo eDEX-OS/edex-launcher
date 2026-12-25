@@ -30,7 +30,8 @@ class LinkWidget : AppWidgetProvider() {
             val peer = LinkStore.get(context).peer.value
             val line = when {
                 peer == null -> "Not paired"
-                state is LinkState.Connected -> "${peer.name} · ${LinkService.label(state.active)}"
+                state is LinkState.Connected -> "${peer.name} · ${LinkService.label(state.active)}" +
+                    (LaptopStatus.state.value?.line?.takeIf { it.isNotEmpty() }?.let { " · ${it.removePrefix("laptop ")}" } ?: "")
                 state is LinkState.Connecting -> "${peer.name} · connecting"
                 else -> "${peer.name} · offline"
             }

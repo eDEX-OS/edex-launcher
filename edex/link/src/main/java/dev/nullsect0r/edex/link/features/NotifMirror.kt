@@ -45,7 +45,9 @@ class NotifMirror(private val context: Context, private val session: LinkSession
     private fun mirrored(sbn: StatusBarNotification): Boolean {
         val n = sbn.notification
         if (sbn.packageName in excluded) return false
-        if (sbn.packageName in dev.nullsect0r.edex.link.LinkSettings.get(context).blockedApps.value) return false
+        val settings = dev.nullsect0r.edex.link.LinkSettings.get(context)
+        settings.noteNotifying(sbn.packageName)
+        if (!settings.mirrors(sbn.packageName)) return false
         if (n.flags and Notification.FLAG_GROUP_SUMMARY != 0) return false
         if (n.category == Notification.CATEGORY_SERVICE || n.category == Notification.CATEGORY_TRANSPORT) return false
         if (n.flags and Notification.FLAG_FOREGROUND_SERVICE != 0) return false

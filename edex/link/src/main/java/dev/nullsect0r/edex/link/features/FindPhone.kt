@@ -1,6 +1,10 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
-// Find my phone (PROTOCOL §9.5): ring at full volume on the alarm stream (through Do Not Disturb when
-// allowed), flash the torch, and show a Stop notification. find.state goes back to the laptop.
+// Find my phone (PROTOCOL §9.5): ring at full volume on the alarm stream, flash the torch, and show a Stop
+// notification. Alarms ring through "priority only" Do Not Disturb by default. On Android 14 and older, with
+// Do Not Disturb access, the interruption filter is also set to "all" while ringing (so even "total silence"
+// can't swallow the alarm) and restored afterwards. From Android 15 an app targeting 35+ only controls its
+// own implicit DND rule through setInterruptionFilter, so it can't lift the user's DND: we don't touch the
+// filter there (restoring "none" would leave our own total-silence rule on). find.state goes to the laptop.
 package dev.nullsect0r.edex.link.features
 
 import android.app.NotificationChannel
@@ -12,6 +16,7 @@ import android.content.Intent
 import android.hardware.camera2.CameraCharacteristics
 import android.hardware.camera2.CameraManager
 import android.media.AudioAttributes
+import android.os.Build
 import android.media.AudioManager
 import android.media.MediaPlayer
 import android.media.RingtoneManager
@@ -31,6 +36,8 @@ class FindPhone(private val context: Context, private val session: LinkSession) 
     private var player: MediaPlayer? = null
     private var torch: Job? = null
     private var savedVolume = -1
+    /** The interruption filter we replaced while ringing, or null when we didn't touch it. */
+    private var savedFilter: Int? = null
     private val scope = CoroutineScope(Dispatchers.Default + kotlinx.coroutines.CoroutineExceptionHandler { _, e -> android.util.Log.w("EdexLink", "uncaught", e) })
 
     val ringing get() = player != null
@@ -41,6 +48,13 @@ class FindPhone(private val context: Context, private val session: LinkSession) 
         if (player != null) return
         instance = this
         val audio = context.getSystemService(AudioManager::class.java)
+        val nm = context.getSystemService(NotificationManager::class.java)
+        if (Build.VERSION.SDK_INT < 35 && nm.isNotificationPolicyAccessGranted) {
+            val current = nm.currentInterruptionFilter
+            if (current != NotificationManager.INTERRUPTION_FILTER_ALL && current != NotificationManager.INTERRUPTION_FILTER_UNKNOWN) {
+                if (runCatching { nm.setInterruptionFilter(NotificationManager.INTERRUPTION_FILTER_ALL) }.isSuccess) savedFilter = current
+            }
+        }
         savedVolume = audio.getStreamVolume(AudioManager.STREAM_ALARM)
         runCatching { audio.setStreamVolume(AudioManager.STREAM_ALARM, audio.getStreamMaxVolume(AudioManager.STREAM_ALARM), 0) }
         val uri = RingtoneManager.getDefaultUri(RingtoneManager.TYPE_ALARM) ?: RingtoneManager.getDefaultUri(RingtoneManager.TYPE_RINGTONE)
@@ -69,7 +83,10 @@ class FindPhone(private val context: Context, private val session: LinkSession) 
         }
         if (savedVolume >= 0) runCatching { context.getSystemService(AudioManager::class.java).setStreamVolume(AudioManager.STREAM_ALARM, savedVolume, 0) }
         savedVolume = -1
-        context.getSystemService(NotificationManager::class.java).cancel(NOTIFICATION_ID)
+        val nm = context.getSystemService(NotificationManager::class.java)
+        savedFilter?.let { f -> runCatching { if (nm.isNotificationPolicyAccessGranted) nm.setInterruptionFilter(f) } }
+        savedFilter = null
+        nm.cancel(NOTIFICATION_ID)
         report()
     }
 

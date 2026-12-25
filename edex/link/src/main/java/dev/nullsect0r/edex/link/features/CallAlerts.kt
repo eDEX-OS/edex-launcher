@@ -1,14 +1,21 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 // Call alerts (PROTOCOL §9.8): ringing / offhook / idle from the phone state, the caller's name from the
-// dialer's call notification (no call-log permission). call.silence mutes the ringer for this call.
+// dialer's call notification. The number comes from the phone-state broadcast, which carries it only when
+// READ_CALL_LOG is granted (declared in the GitHub build only; Play sends `number: null`); with READ_CONTACTS
+// the number also gives a name when the dialer's notification has none. call.silence mutes the ringer.
 package dev.nullsect0r.edex.link.features
 
 import android.Manifest
 import android.app.Notification
+import android.content.BroadcastReceiver
 import android.content.Context
+import android.content.Intent
+import android.content.IntentFilter
 import android.content.pm.PackageManager
 import android.media.AudioManager
+import android.net.Uri
 import android.os.Build
+import android.provider.ContactsContract
 import android.telephony.PhoneStateListener
 import android.telephony.TelephonyCallback
 import android.telephony.TelephonyManager
@@ -24,9 +31,26 @@ class CallAlerts(private val context: Context, private val session: LinkSession,
     private val audio = context.getSystemService(AudioManager::class.java)
     private var callback: Any? = null
     private var mutedRing = false
+    @Volatile private var number: String? = null
+
+    /** ACTION_PHONE_STATE_CHANGED: EXTRA_INCOMING_NUMBER is present only with READ_CALL_LOG. */
+    private val numberReceiver = object : BroadcastReceiver() {
+        override fun onReceive(c: Context, i: Intent) {
+            @Suppress("DEPRECATION")
+            when (i.getStringExtra(TelephonyManager.EXTRA_STATE)) {
+                TelephonyManager.EXTRA_STATE_IDLE -> number = null
+                else -> i.getStringExtra(TelephonyManager.EXTRA_INCOMING_NUMBER)?.takeIf { it.isNotBlank() }?.let { number = it }
+            }
+        }
+    }
+    private var numberRegistered = false
 
     fun start() {
         if (ContextCompat.checkSelfPermission(context, Manifest.permission.READ_PHONE_STATE) != PackageManager.PERMISSION_GRANTED) return
+        if (granted(Manifest.permission.READ_CALL_LOG)) {
+            ContextCompat.registerReceiver(context, numberReceiver, IntentFilter(TelephonyManager.ACTION_PHONE_STATE_CHANGED), ContextCompat.RECEIVER_NOT_EXPORTED)
+            numberRegistered = true
+        }
         if (Build.VERSION.SDK_INT >= 31) {
             val cb = object : TelephonyCallback(), TelephonyCallback.CallStateListener {
                 override fun onCallStateChanged(state: Int) = report(state)
@@ -48,7 +72,17 @@ class CallAlerts(private val context: Context, private val session: LinkSession,
             is PhoneStateListener -> @Suppress("DEPRECATION") tm.listen(c, PhoneStateListener.LISTEN_NONE)
         }
         callback = null
+        if (numberRegistered) runCatching { context.unregisterReceiver(numberReceiver) }
+        numberRegistered = false
     }
+
+    private fun granted(p: String) = ContextCompat.checkSelfPermission(context, p) == PackageManager.PERMISSION_GRANTED
+
+    /** A contact's name for [n], only with READ_CONTACTS. */
+    private fun contactName(n: String): String? = if (!granted(Manifest.permission.READ_CONTACTS)) null else runCatching {
+        context.contentResolver.query(Uri.withAppendedPath(ContactsContract.PhoneLookup.CONTENT_FILTER_URI, Uri.encode(n)),
+            arrayOf(ContactsContract.PhoneLookup.DISPLAY_NAME), null, null, null)?.use { if (it.moveToFirst()) it.getString(0) else null }
+    }.getOrNull()
 
     private fun callerName(): String? = NotificationHooks.active()
         .firstOrNull { it.notification.category == Notification.CATEGORY_CALL }
@@ -67,8 +101,11 @@ class CallAlerts(private val context: Context, private val session: LinkSession,
     }
 
     private fun sendState(s: String) {
+        val num = if (s == "idle") null else number
+        val name = if (s == "idle") null else callerName() ?: num?.let { contactName(it) }
         session.send("call.state", buildJsonObject {
-            put("state", JsonPrimitive(s)); put("name", callerName()?.let { JsonPrimitive(it) } ?: JsonNull); put("number", JsonNull)
+            put("state", JsonPrimitive(s)); put("name", name?.let { JsonPrimitive(it) } ?: JsonNull)
+            put("number", num?.let { JsonPrimitive(it) } ?: JsonNull)
         })
     }
 

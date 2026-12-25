@@ -54,6 +54,7 @@
             <meta-data android:name="android.appwidget.provider" android:resource="@xml/link_widget" />
         </receiver>
         <receiver android:name="dev.nullsect0r.edex.link.features.MediaBridge$ControlReceiver" android:exported="false" />
+        <receiver android:name="dev.nullsect0r.edex.link.features.FileTransfers$CancelReceiver" android:exported="false" />
         <activity
             android:name="dev.nullsect0r.edex.link.ShareToLaptopActivity"
             android:exported="true"
@@ -84,6 +85,22 @@
             android:exported="true"
             android:icon="@android:drawable/ic_menu_send"
             android:label="Clipboard → laptop"
+            android:permission="android.permission.BIND_QUICK_SETTINGS_TILE">
+            <intent-filter>
+                <action android:name="android.service.quicksettings.action.QS_TILE" />
+            </intent-filter>
+        </service>
+        <activity
+            android:name="dev.nullsect0r.edex.link.SendFileActivity"
+            android:exported="false"
+            android:excludeFromRecents="true"
+            android:taskAffinity=""
+            android:theme="@android:style/Theme.Translucent.NoTitleBar" />
+        <service
+            android:name="dev.nullsect0r.edex.link.FileTileService"
+            android:exported="true"
+            android:icon="@android:drawable/ic_menu_upload"
+            android:label="Send to laptop"
             android:permission="android.permission.BIND_QUICK_SETTINGS_TILE">
             <intent-filter>
                 <action android:name="android.service.quicksettings.action.QS_TILE" />
