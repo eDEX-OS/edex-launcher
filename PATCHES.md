@@ -40,3 +40,4 @@ All new code lives in `edex/*` modules. Every touched upstream file is listed he
 | `app/ui/.../launcher/SharedLauncherActivity.kt` | `EdexUpdates.controller?.autoCheck()` | daily background check |
 | `app/ui/.../launcher/widgets/clock/ClockWidget.kt` (0.1.5) | clock column height measured; `StatusCardSlot` places the card | status widget position |
 | `core/preferences/.../Module.kt` (0.1.5) | `EdexLookBackup` registered as Backupable | eDEX settings in backups |
+| `app/ui/.../component/preferences/{Preference,SwitchPreference,ListPreference}.kt` | `Preference.onClick` nullable (no click action when absent); switch row `toggleable(role = Switch)` with a visual-only `Switch`; list rows `selectable(role = RadioButton)` | accessibility: one focus stop, state and role announced |
