@@ -25,7 +25,7 @@ enum class LinkFeature(
 ) {
     Connection(
         "Connection",
-        "Keeps one encrypted connection to your laptop over Wi-Fi, Bluetooth, Tailscale or the relay, and shows a small persistent notification while paired.",
+        "Keeps your phone and laptop connected, securely. Shows a small silent notification while paired.",
         { buildList {
             if (Build.VERSION.SDK_INT >= 31) { add(Manifest.permission.BLUETOOTH_SCAN); add(Manifest.permission.BLUETOOTH_CONNECT); add(Manifest.permission.BLUETOOTH_ADVERTISE) }
             if (Build.VERSION.SDK_INT >= 33) { add(Manifest.permission.NEARBY_WIFI_DEVICES); add(Manifest.permission.POST_NOTIFICATIONS) }
@@ -59,13 +59,13 @@ enum class LinkFeature(
         defaultOn = true,
     ),
     Files("Files", "Send files both ways; received files go to Download/eDEX Link.", { emptyList() }, defaultOn = true),
-    Clipboard("Clipboard", "Laptop → phone automatically; phone → laptop from a tile or the share sheet.", { emptyList() }, defaultOn = true),
+    Clipboard("Clipboard", "Text copied on the laptop arrives here by itself. To send yours, use the quick settings tile or Share.", { emptyList() }, defaultOn = true),
     Battery("Battery and status", "Shares battery, network, signal, carrier, Do Not Disturb and ringer mode with eDEX, and shows the laptop's battery here.", { emptyList() }, defaultOn = true),
     Media("Media control", "Control the phone's media from eDEX and the laptop's from the phone.", { emptyList() },
         special = listOf(SpecialAccess.NotificationListener), defaultOn = true),
     Sms(
-        "Texts from the phone's SMS database",
-        "Fallback for texts when Google Messages pairing on the laptop isn't used: reads SMS and MMS and sends SMS directly. Contact names are added when Contacts access is already granted.",
+        "Texts (SMS)",
+        "Read and send texts on the laptop. Only needed if you don't use Google Messages on the laptop.",
         { listOf(Manifest.permission.READ_SMS, Manifest.permission.SEND_SMS) },
         smsOnly = true,
     );
