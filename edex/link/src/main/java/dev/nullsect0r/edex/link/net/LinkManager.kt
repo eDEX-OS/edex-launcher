@@ -502,12 +502,14 @@ class LinkManager(
             else Log.i("EdexLink", "unpair: laptop not reachable, it keeps the pairing until removed there")
         }
         if (peer?.relay != null && peer.relayRegistered) runCatching { relay.unregister(peer.relay, peer.pairId) }
+        // Forget the peer before closing: a closed link wakes the dial loop, which must find nothing to dial
+        // (it otherwise redials the laptop with the identity that's about to be deleted).
+        store.clear()
         runCatching { p2p.shutdown() }
         session.closeAll()
         peer?.let { p -> btAddress(p)?.let { runCatching { BtLink.unbond(context, it.first) } } }
         runCatching { p2pRadio.leaveGroup() } // any group this app still holds
         RelayCheckWorker.cancel(context)
-        store.clear()
         publish()
     }
 }
