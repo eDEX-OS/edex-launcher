@@ -490,7 +490,7 @@ fun LinkSettingsScreen() {
                     val lacks = missing[f].orEmpty()
                     SwitchPreference(
                         title = f.title,
-                        summary = if (on && lacks.isNotEmpty()) "Needs ${andList(lacks)}. Use Allow below." else f.why,
+                        summary = if (on && lacks.isNotEmpty()) "Needs ${andList(lacks)}. Use Allow access below." else f.why,
                         value = on,
                         onValueChanged = { v ->
                             settings.setEnabled(f, v)
