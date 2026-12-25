@@ -8,6 +8,7 @@ import android.content.ClipboardManager
 import android.content.Context
 import android.os.Handler
 import android.os.Looper
+import android.os.PersistableBundle
 import dev.nullsect0r.edex.link.net.LinkSession
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
@@ -22,7 +23,11 @@ class ClipSync(private val context: Context, private val session: LinkSession, p
         val text = b["text"]?.jsonPrimitive?.content ?: return
         lastFromLaptop = text
         Handler(Looper.getMainLooper()).post {
-            context.getSystemService(ClipboardManager::class.java).setPrimaryClip(ClipData.newPlainText("eDEX Link", text))
+            // Marked sensitive (could be a password): Android 13+ then hides it from the clipboard preview.
+            val clip = ClipData.newPlainText("eDEX Link", text).apply {
+                description.extras = PersistableBundle().apply { putBoolean(EXTRA_IS_SENSITIVE, true) }
+            }
+            context.getSystemService(ClipboardManager::class.java).setPrimaryClip(clip)
         }
     }
 
@@ -33,4 +38,7 @@ class ClipSync(private val context: Context, private val session: LinkSession, p
         session.send("clip.set", buildJsonObject { put("text", JsonPrimitive(text)); put("time", JsonPrimitive(System.currentTimeMillis())) })
         return true
     }
+
+    /** ClipDescription.EXTRA_IS_SENSITIVE (API 33); older versions ignore the extra. */
+    private companion object { const val EXTRA_IS_SENSITIVE = "android.content.extra.IS_SENSITIVE" }
 }

@@ -1,6 +1,12 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
-// Find my phone (PROTOCOL §9.5): ring at full volume on the alarm stream (through Do Not Disturb when
-// allowed), flash the torch, and show a Stop notification. find.state goes back to the laptop.
+// Find my phone (PROTOCOL §9.5): ring at full volume on the alarm stream, flash the torch, and show a Stop
+// notification. Alarms ring through "priority only" Do Not Disturb by default. On Android 14 and older, with
+// Do Not Disturb access, the interruption filter is also set to "all" while ringing (so even "total silence"
+// can't swallow the alarm) and restored afterwards. From Android 15 an app targeting 35+ only controls its
+// own implicit DND rule through setInterruptionFilter, so it can't lift the user's DND: we don't touch the
+// filter there (restoring "none" would leave our own total-silence rule on). find.state goes to the laptop.
+// Ringing always ends on its own after [RING_LIMIT_MS] (also when the link drops mid-ring); when the Stop
+// notification can't be shown (notifications denied or the channel blocked), unlocking the phone stops it.
 package dev.nullsect0r.edex.link.features
 
 import android.app.NotificationChannel
@@ -9,9 +15,11 @@ import android.app.PendingIntent
 import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
+import android.content.IntentFilter
 import android.hardware.camera2.CameraCharacteristics
 import android.hardware.camera2.CameraManager
 import android.media.AudioAttributes
+import android.os.Build
 import android.media.AudioManager
 import android.media.MediaPlayer
 import android.media.RingtoneManager
@@ -31,16 +39,33 @@ class FindPhone(private val context: Context, private val session: LinkSession) 
     private var player: MediaPlayer? = null
     private var torch: Job? = null
     private var savedVolume = -1
+    /** The interruption filter we replaced while ringing, or null when we didn't touch it. */
+    private var savedFilter: Int? = null
+    private var limit: Job? = null
+    private var unlockRegistered = false
+    private val unlockReceiver = object : BroadcastReceiver() {
+        override fun onReceive(c: Context, i: Intent) { stop() }
+    }
     private val scope = CoroutineScope(Dispatchers.Default + kotlinx.coroutines.CoroutineExceptionHandler { _, e -> android.util.Log.w("EdexLink", "uncaught", e) })
 
-    val ringing get() = player != null
+    @Volatile private var active = false
+    val ringing get() = active
 
-    fun set(on: Boolean) { if (on) ring() else stop() }
+    /** find.ring from the laptop; find.state answers either way. */
+    fun set(on: Boolean) { if (on) ring() else { val was = ringing; stop(); if (!was) report() } }
 
-    private fun ring() {
-        if (player != null) return
+    @Synchronized private fun ring() {
+        if (active) return
+        active = true
         instance = this
         val audio = context.getSystemService(AudioManager::class.java)
+        val nm = context.getSystemService(NotificationManager::class.java)
+        if (Build.VERSION.SDK_INT < 35 && nm.isNotificationPolicyAccessGranted) {
+            val current = nm.currentInterruptionFilter
+            if (current != NotificationManager.INTERRUPTION_FILTER_ALL && current != NotificationManager.INTERRUPTION_FILTER_UNKNOWN) {
+                if (runCatching { nm.setInterruptionFilter(NotificationManager.INTERRUPTION_FILTER_ALL) }.isSuccess) savedFilter = current
+            }
+        }
         savedVolume = audio.getStreamVolume(AudioManager.STREAM_ALARM)
         runCatching { audio.setStreamVolume(AudioManager.STREAM_ALARM, audio.getStreamMaxVolume(AudioManager.STREAM_ALARM), 0) }
         val uri = RingtoneManager.getDefaultUri(RingtoneManager.TYPE_ALARM) ?: RingtoneManager.getDefaultUri(RingtoneManager.TYPE_RINGTONE)
@@ -56,11 +81,21 @@ class FindPhone(private val context: Context, private val session: LinkSession) 
             var on = false
             while (isActive) { on = !on; runCatching { cm.setTorchMode(id, on) }; delay(400) }
         }
-        showNotification()
+        val shown = showNotification()
+        if (!shown) {
+            // No Stop button on the phone: unlocking it (the user found it) stops the ring.
+            runCatching { androidx.core.content.ContextCompat.registerReceiver(context, unlockReceiver, IntentFilter(Intent.ACTION_USER_PRESENT),
+                androidx.core.content.ContextCompat.RECEIVER_NOT_EXPORTED); unlockRegistered = true }
+        }
+        limit = scope.launch { delay(if (shown) RING_LIMIT_MS else RING_LIMIT_NO_STOP_MS); stop() }
         report()
     }
 
-    fun stop() {
+    @Synchronized fun stop() {
+        val wasRinging = active
+        active = false
+        limit?.cancel(); limit = null
+        if (unlockRegistered) { runCatching { context.unregisterReceiver(unlockReceiver) }; unlockRegistered = false }
         player?.runCatching { stop(); release() }; player = null
         torch?.cancel(); torch = null
         runCatching {
@@ -69,8 +104,12 @@ class FindPhone(private val context: Context, private val session: LinkSession) 
         }
         if (savedVolume >= 0) runCatching { context.getSystemService(AudioManager::class.java).setStreamVolume(AudioManager.STREAM_ALARM, savedVolume, 0) }
         savedVolume = -1
-        context.getSystemService(NotificationManager::class.java).cancel(NOTIFICATION_ID)
-        report()
+        val nm = context.getSystemService(NotificationManager::class.java)
+        savedFilter?.let { f -> runCatching { if (nm.isNotificationPolicyAccessGranted) nm.setInterruptionFilter(f) } }
+        savedFilter = null
+        nm.cancel(NOTIFICATION_ID)
+        if (instance === this) instance = null
+        if (wasRinging) report()
     }
 
     private fun report() = session.send("find.state", buildJsonObject { put("ringing", JsonPrimitive(ringing)) })
@@ -95,9 +134,11 @@ class FindPhone(private val context: Context, private val session: LinkSession) 
         if (on) laptopTimeout = scope.launch { delay(35_000); laptopRinging.value = false }
     }
 
-    private fun showNotification() {
+    /** Posts the Stop notification; false when it can't be seen (notifications denied or the channel blocked). */
+    private fun showNotification(): Boolean {
         val nm = context.getSystemService(NotificationManager::class.java)
         nm.createNotificationChannel(NotificationChannel(CHANNEL, "Find my phone", NotificationManager.IMPORTANCE_HIGH))
+        if (!nm.areNotificationsEnabled() || nm.getNotificationChannel(CHANNEL)?.importance == NotificationManager.IMPORTANCE_NONE) return false
         val stop = PendingIntent.getBroadcast(context, 1, Intent(context, StopReceiver::class.java), PendingIntent.FLAG_IMMUTABLE)
         nm.notify(NOTIFICATION_ID, NotificationCompat.Builder(context, CHANNEL)
             .setSmallIcon(android.R.drawable.ic_lock_idle_alarm)
@@ -105,16 +146,25 @@ class FindPhone(private val context: Context, private val session: LinkSession) 
             .setContentText("Tap to stop ringing")
             .setPriority(NotificationCompat.PRIORITY_MAX).setCategory(NotificationCompat.CATEGORY_ALARM)
             .setContentIntent(stop).setDeleteIntent(stop).setOngoing(true)
+            .setTimeoutAfter(RING_LIMIT_MS)
             .addAction(0, "Stop", stop).build())
+        return true
     }
 
     class StopReceiver : BroadcastReceiver() {
-        override fun onReceive(context: Context, intent: Intent) { instance?.stop() }
+        override fun onReceive(context: Context, intent: Intent) {
+            instance?.stop()
+            // After process death there is no instance: still remove the orphaned notification.
+            context.getSystemService(NotificationManager::class.java).cancel(NOTIFICATION_ID)
+        }
     }
 
     companion object {
         private const val CHANNEL = "edex_link_find"
         private const val NOTIFICATION_ID = 4784
+        /** How long the phone rings at most, and at most without a Stop notification. */
+        const val RING_LIMIT_MS = 60_000L
+        const val RING_LIMIT_NO_STOP_MS = 30_000L
         @Volatile private var instance: FindPhone? = null
     }
 }

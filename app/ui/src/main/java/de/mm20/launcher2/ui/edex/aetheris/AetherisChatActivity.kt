@@ -51,7 +51,22 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.foundation.layout.size
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.minimumInteractiveComponentSize
+import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.input.key.KeyEventType
+import androidx.compose.ui.input.key.isShiftPressed
+import androidx.compose.ui.input.key.key
+import androidx.compose.ui.input.key.onPreviewKeyEvent
+import androidx.compose.ui.input.key.type
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.input.ImeAction
@@ -62,6 +77,7 @@ import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LifecycleEventEffect
+import de.mm20.launcher2.ui.R
 import de.mm20.launcher2.ui.base.BaseActivity
 import de.mm20.launcher2.ui.component.markdown.MarkdownText
 import dev.nullsect0r.edex.aetheris.AetherisAssist
@@ -166,6 +182,8 @@ private fun ChatSheet(store: AetherisStore, client: AetherisClient, thread: Stri
     var sentInitial by rememberSaveable { mutableStateOf(false) }
     var loaded by remember { mutableStateOf(false) }
     var focused by remember { mutableStateOf(false) }
+    // Read out by a hidden polite live region; changes only on transitions, never per streamed word.
+    var liveStatus by remember { mutableStateOf("") }
     val scope = rememberCoroutineScope()
     val list = rememberLazyListState()
     val paired by store.paired.collectAsState()
@@ -196,9 +214,15 @@ private fun ChatSheet(store: AetherisStore, client: AetherisClient, thread: Stri
                 val sent = withContext(Dispatchers.IO) { client.send(t, thread, AetherisAssist.SURFACE_CHAT) }
                 if (messages.none { it.key == sent.clientId }) messages += Msg(sent.clientId, "user", t, null, pending = true)
                 error = null
-            } catch (e: Exception) { error = e.message ?: "Not sent" }
+                liveStatus = "Asking Aetheris"
+            } catch (e: Exception) {
+                // Keep the text so the send button can try again.
+                if (input.isBlank()) input = t
+                error = "Not sent. Tap send to try again."
+            }
         }
     }
+    val sendInput: () -> Unit = { val t = input; input = ""; send(t) }
 
     LaunchedEffect(thread) {
         var since: Long? = null
@@ -218,7 +242,8 @@ private fun ChatSheet(store: AetherisStore, client: AetherisClient, thread: Stri
                         withContext(Dispatchers.Main) {
                             val turn = ev.data.str("turn")
                             when (ev.data.str("kind")) {
-                                "message", "turn_end" -> add(ev.data)
+                                "message" -> add(ev.data)
+                                "turn_end" -> { add(ev.data); liveStatus = "Aetheris replied" }
                                 "turn_start" -> if (turn != null) running[turn] = System.currentTimeMillis()
                                 "text_delta" -> if (turn != null) {
                                     if (turn !in running) running[turn] = System.currentTimeMillis()
@@ -264,18 +289,32 @@ private fun ChatSheet(store: AetherisStore, client: AetherisClient, thread: Stri
                         append(" · " + if (thread == "main") "main" else thread.removePrefix("project:"))
                     }
                 },
-                style = Ae.label12, modifier = Modifier.weight(1f),
+                style = Ae.label12,
+                modifier = Modifier.weight(1f).clearAndSetSemantics {
+                    heading()
+                    contentDescription = "Aetheris, " + store.instanceName + ", " +
+                        (if (thread == "main") "main" else thread.removePrefix("project:")) +
+                        if (paired) "" else ", not paired"
+                },
             )
             if (AetherisOpen.appInstalled(context)) {
-                Text(
-                    "Open in app", style = Ae.monoSmall.copy(color = Ae.accentBright),
-                    modifier = Modifier.clickable { if (AetherisOpen.openInApp(context, thread)) (context as? android.app.Activity)?.finish() }
-                        .padding(8.dp),
-                )
+                Box(
+                    Modifier.minimumInteractiveComponentSize()
+                        .clickable(role = Role.Button) { if (AetherisOpen.openInApp(context, thread)) (context as? android.app.Activity)?.finish() }
+                        .padding(horizontal = 8.dp),
+                    contentAlignment = Alignment.Center,
+                ) { Text("Open in app", style = Ae.monoSmall.copy(color = Ae.accentBright)) }
             }
         }
         Box(Modifier.fillMaxWidth().height(1.dp).background(Ae.line))
-        error?.let { Text("× $it", style = Ae.monoSmall.copy(color = Ae.danger), modifier = Modifier.padding(horizontal = 16.dp, vertical = 6.dp)) }
+        error?.let { e ->
+            Text("× $e", style = Ae.monoSmall.copy(color = Ae.danger), modifier = Modifier.padding(horizontal = 16.dp, vertical = 6.dp)
+                .clearAndSetSemantics { contentDescription = e; liveRegion = LiveRegionMode.Assertive })
+        }
+        Box(Modifier.size(1.dp).semantics {
+            liveRegion = LiveRegionMode.Polite
+            if (liveStatus.isNotEmpty()) contentDescription = liveStatus
+        })
         LazyColumn(
             Modifier.weight(1f).fillMaxWidth(), state = list,
             contentPadding = PaddingValues(horizontal = 16.dp, vertical = 16.dp),
@@ -284,44 +323,57 @@ private fun ChatSheet(store: AetherisStore, client: AetherisClient, thread: Stri
             items(messages, key = { it.key }) { m ->
                 when (m.role) {
                     "user" -> OwnerBlock(m)
-                    "summary" -> Text(m.text, style = Ae.monoSmall.copy(fontSize = 11.sp, letterSpacing = 0.04.em))
-                    "system" -> Text(
-                        "※ Worker events · " + clock(m.ts) + " · " + m.text.lineSequence().firstOrNull().orEmpty(),
-                        style = Ae.monoSmall.copy(fontSize = 11.sp), maxLines = 1,
-                        overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
-                    )
+                    "summary" -> Text(m.text, style = Ae.monoSmall.copy(fontSize = 11.sp, letterSpacing = 0.04.em),
+                        modifier = Modifier.clearAndSetSemantics { contentDescription = m.text.removePrefix("✓ ") })
+                    "system" -> {
+                        val line = "Worker events · " + clock(m.ts) + " · " + m.text.lineSequence().firstOrNull().orEmpty()
+                        Text(
+                            "※ $line",
+                            style = Ae.monoSmall.copy(fontSize = 11.sp), maxLines = 1,
+                            overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
+                            modifier = Modifier.clearAndSetSemantics { contentDescription = line },
+                        )
+                    }
                     else -> AssistantBlock(m.text)
                 }
             }
             items(drafts.entries.toList(), key = { "d" + it.key }) { AssistantBlock(it.value, streaming = true) }
             if (running.isNotEmpty()) item(key = "live") { AeLiveLine(running.values.min()) }
         }
-        // The prompt box: hairline above, a bordered field starting with ">", Enter sends.
+        // The prompt box: hairline above, a bordered field starting with ">", a send button; Enter on a
+        // hardware keyboard sends (Shift+Enter: new line).
         Box(Modifier.fillMaxWidth().height(1.dp).background(Ae.line))
         Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 10.dp)) {
             Row(
                 Modifier.fillMaxWidth().border(1.dp, if (focused) Ae.accentBright else Ae.lineStrong)
-                    .padding(horizontal = 12.dp, vertical = 10.dp),
+                    .padding(start = 12.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                Text(">", style = Ae.control.copy(color = Ae.accentBright), modifier = Modifier.padding(end = 10.dp))
-                Box(Modifier.weight(1f)) {
-                    if (input.isEmpty()) Text("Message Aetheris", style = Ae.promptText.copy(color = Ae.label))
+                Text(">", style = Ae.control.copy(color = Ae.accentBright), modifier = Modifier.padding(end = 10.dp).clearAndSetSemantics {})
+                Box(Modifier.weight(1f).padding(vertical = 10.dp)) {
+                    if (input.isEmpty()) Text("Message Aetheris", style = Ae.promptText.copy(color = Ae.label), modifier = Modifier.clearAndSetSemantics {})
                     BasicTextField(
                         input, { input = it }, textStyle = Ae.promptText, cursorBrush = SolidColor(Ae.accentBright),
                         keyboardOptions = KeyboardOptions(imeAction = ImeAction.Send),
-                        keyboardActions = KeyboardActions(onSend = { send(input); input = "" }),
-                        modifier = Modifier.fillMaxWidth().onFocusChanged { focused = it.isFocused },
+                        keyboardActions = KeyboardActions(onSend = { sendInput() }),
+                        modifier = Modifier.fillMaxWidth().onFocusChanged { focused = it.isFocused }
+                            .onPreviewKeyEvent {
+                                if (it.key == Key.Enter && !it.isShiftPressed) {
+                                    if (it.type == KeyEventType.KeyDown) sendInput()
+                                    true
+                                } else false
+                            }
+                            .semantics { contentDescription = "Message Aetheris" },
+                    )
+                }
+                IconButton(onClick = sendInput, enabled = input.isNotBlank()) {
+                    Icon(
+                        painterResource(R.drawable.arrow_forward_20px), "Send",
+                        tint = if (input.isBlank()) Ae.label else Ae.accentBright,
                     )
                 }
             }
-            Row(Modifier.fillMaxWidth().padding(top = 6.dp)) {
-                Text("→ to Aetheris", style = Ae.monoSmall.copy(fontSize = 11.sp), modifier = Modifier.weight(1f))
-                Text(
-                    "Enter send", style = Ae.monoSmall.copy(fontSize = 11.sp, color = if (input.isBlank()) Ae.label else Ae.accentBright),
-                    modifier = Modifier.clickable(enabled = input.isNotBlank()) { send(input); input = "" },
-                )
-            }
+            Text("→ to Aetheris", style = Ae.monoSmall.copy(fontSize = 11.sp), modifier = Modifier.padding(top = 6.dp).clearAndSetSemantics {})
         }
     }
 }
@@ -335,7 +387,7 @@ private fun OwnerBlock(m: Msg) {
         Box(Modifier.width(2.dp).fillMaxHeight().background(if (m.pending) Ae.label else Ae.lineStrong))
         Row(Modifier.weight(1f).padding(horizontal = 12.dp, vertical = 8.dp), verticalAlignment = Alignment.Top) {
             Text(">", style = Ae.promptText.copy(color = Ae.accentBright, fontWeight = androidx.compose.ui.text.font.FontWeight.Bold),
-                modifier = Modifier.padding(end = 8.dp))
+                modifier = Modifier.padding(end = 8.dp).clearAndSetSemantics {})
             Text(m.text, style = Ae.promptText, modifier = Modifier.weight(1f))
             val meta = if (m.pending) "Sending…" else clock(m.ts)
             if (meta.isNotEmpty()) Text(meta, style = Ae.monoSmall.copy(fontSize = 11.sp), modifier = Modifier.padding(start = 8.dp))
@@ -345,9 +397,11 @@ private fun OwnerBlock(m: Msg) {
 
 @Composable
 private fun AssistantBlock(text: String, streaming: Boolean = false) {
-    Row(Modifier.fillMaxWidth().semantics { if (streaming) liveRegion = LiveRegionMode.Polite }) {
-        Text("●", style = Ae.reply.copy(color = Ae.bone, fontSize = 11.sp), modifier = Modifier.padding(top = 5.dp, end = 10.dp))
-        Box(Modifier.weight(1f)) {
+    // No live region here: the growing text would be re-read on every word (the sheet announces transitions).
+    Row(Modifier.fillMaxWidth()) {
+        Text("●", style = Ae.reply.copy(color = Ae.bone, fontSize = 11.sp), modifier = Modifier.padding(top = 5.dp, end = 10.dp).clearAndSetSemantics {})
+        // While streaming, read the plain text without the cursor glyph.
+        Box(Modifier.weight(1f).then(if (streaming) Modifier.clearAndSetSemantics { contentDescription = text } else Modifier)) {
             androidx.compose.material3.ProvideTextStyle(Ae.reply) {
                 if (text.isNotBlank()) MarkdownText(text + if (streaming) " ▍" else "", onTextChange = {})
             }

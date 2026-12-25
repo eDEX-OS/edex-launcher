@@ -36,6 +36,8 @@ import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsControllerCompat
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.flowWithLifecycle
+import androidx.lifecycle.lifecycleScope
+import kotlinx.coroutines.launch
 import de.mm20.launcher2.ktx.isAtLeastApiLevel
 import de.mm20.launcher2.preferences.GestureAction
 import de.mm20.launcher2.preferences.SearchBarColors
@@ -102,9 +104,13 @@ abstract class SharedLauncherActivity(
         org.koin.java.KoinJavaComponent.get<de.mm20.launcher2.preferences.edex.EdexLookSettings>(
             de.mm20.launcher2.preferences.edex.EdexLookSettings::class.java
         ).ensureInitialized() // eDEX
-        dev.nullsect0r.edex.aetheris.AetherisRuntime.start(this) // eDEX
-        dev.nullsect0r.edex.link.LinkService.startIfPaired(this) // eDEX Link
-        de.mm20.launcher2.ui.edex.update.EdexUpdates.controller?.autoCheck(this) // eDEX (GitHub build only)
+        // eDEX: Aetheris, eDEX Link and the update check open encrypted prefs, the KeyStore and SQLite: off the main thread.
+        lifecycleScope.launch(kotlinx.coroutines.Dispatchers.IO) {
+            dev.nullsect0r.edex.aetheris.AetherisRuntime.start(this@SharedLauncherActivity)
+            dev.nullsect0r.edex.link.LinkService.startIfPaired(this@SharedLauncherActivity)
+            de.mm20.launcher2.ui.edex.update.EdexUpdates.controller?.autoCheck(this@SharedLauncherActivity)
+        }
+        de.mm20.launcher2.ui.edex.link.LinkSearchActions.register() // eDEX Link search actions
 
         if (savedInstanceState != null) {
             pauseOnHome = savedInstanceState.getBoolean("pauseOnHome")

@@ -5,7 +5,7 @@ import android.content.Context
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 
-/** Local eDEX Link settings. Keys and pairing secrets will live in the Keystore once pairing exists (PROTOCOL v1). */
+/** Local eDEX Link settings (features, transports, notification apps). Keys and the pairing live in [dev.nullsect0r.edex.link.net.LinkStore]. */
 class LinkSettings private constructor(context: Context) {
     private val prefs = context.getSharedPreferences("edex_link", Context.MODE_PRIVATE)
 
@@ -24,7 +24,7 @@ class LinkSettings private constructor(context: Context) {
     }
 
     /** Transports the user switched off under Advanced (all are on by default; there are no "on" toggles). */
-    enum class Transport(val label: String) { Lan("Local Wi-Fi"), Bluetooth("Bluetooth"), WifiDirect("Wi-Fi Direct / hotspot"), Tailnet("Tailscale"), Relay("Relay") }
+    enum class Transport(val label: String) { Lan("Wi-Fi"), Bluetooth("Bluetooth"), WifiDirect("Wi-Fi Direct / hotspot"), Tailnet("Tailscale"), Relay("Relay") }
 
     private val _disabled = MutableStateFlow(
         (prefs.getStringSet("disabled_transports", emptySet()) ?: emptySet())
@@ -38,17 +38,49 @@ class LinkSettings private constructor(context: Context) {
         _disabled.value = next
     }
 
-    /** Apps whose notifications are NOT mirrored to the laptop (all others are). */
+    /** Which notifications are mirrored: every app except blocked ones (default), or only allowed ones. */
+    private val _notifMode = MutableStateFlow(NotifMode.entries.firstOrNull { it.name == prefs.getString("notif_mode", null) } ?: NotifMode.AllExceptBlocked)
+    val notifMode: StateFlow<NotifMode> = _notifMode
+
+    fun setNotifMode(mode: NotifMode) {
+        prefs.edit().putString("notif_mode", mode.name).apply()
+        _notifMode.value = mode
+    }
+
+    /** Apps whose notifications are NOT mirrored in [NotifMode.AllExceptBlocked]. */
     private val _blockedApps = MutableStateFlow(prefs.getStringSet("blocked_apps", emptySet()) ?: emptySet())
     val blockedApps: StateFlow<Set<String>> = _blockedApps
 
+    /** Apps whose notifications ARE mirrored in [NotifMode.OnlyAllowed]. */
+    private val _allowedApps = MutableStateFlow(prefs.getStringSet("allowed_apps", emptySet()) ?: emptySet())
+    val allowedApps: StateFlow<Set<String>> = _allowedApps
+
+    /** Switches [pkg] on or off in the list the current mode uses. */
     fun setAppMirrored(pkg: String, mirrored: Boolean) {
-        val next = if (mirrored) _blockedApps.value - pkg else _blockedApps.value + pkg
-        prefs.edit().putStringSet("blocked_apps", next).apply()
-        _blockedApps.value = next
+        if (_notifMode.value == NotifMode.OnlyAllowed) {
+            val next = if (mirrored) _allowedApps.value + pkg else _allowedApps.value - pkg
+            prefs.edit().putStringSet("allowed_apps", next).apply()
+            _allowedApps.value = next
+        } else {
+            val next = if (mirrored) _blockedApps.value - pkg else _blockedApps.value + pkg
+            prefs.edit().putStringSet("blocked_apps", next).apply()
+            _blockedApps.value = next
+        }
     }
 
-    /** The laptop offer from the last scanned QR code (pairing itself waits for PROTOCOL v1). */
+    fun mirrors(pkg: String) = NotifFilter.mirrored(pkg, _notifMode.value, _blockedApps.value, _allowedApps.value)
+
+    /** Packages seen posting notifications, so the app picker can list apps without a launcher icon. */
+    private var seen: Set<String> = prefs.getStringSet("notif_seen", emptySet()) ?: emptySet()
+    val seenApps: Set<String> get() = seen
+
+    fun noteNotifying(pkg: String) {
+        if (pkg in seen) return
+        seen = seen + pkg
+        prefs.edit().putStringSet("notif_seen", seen).apply()
+    }
+
+    /** The laptop offer from the last scanned QR code (kept until pairing with it succeeds). */
     private val _offer = MutableStateFlow(prefs.getString("offer", null)?.let { dev.nullsect0r.edex.link.proto.PairUri.parse(it) })
     val offer: StateFlow<dev.nullsect0r.edex.link.proto.PairUri?> = _offer
 
@@ -57,14 +89,43 @@ class LinkSettings private constructor(context: Context) {
         _offer.value = o
     }
 
+    /**
+     * The stored pairing was dropped because this phone's link key is missing (restored backup, new phone):
+     * clear what was bound to it and keep a message for the settings page ([takeResetReason]).
+     */
+    fun onKeyLost(context: Context) {
+        setOffer(null)
+        runCatching { LinkCompanion.disassociateAll(context) }
+        context.getSharedPreferences("edex_link_sms", Context.MODE_PRIVATE).edit().clear().apply()
+        prefs.edit().putString("reset_reason", RESET_KEY_LOST).apply()
+    }
+
+    /** Why the pairing was reset behind the user's back, once (null: it wasn't). */
+    fun takeResetReason(): String? = prefs.getString("reset_reason", null)?.also { prefs.edit().remove("reset_reason").apply() }
+
     var associationId: Int
         get() = prefs.getInt("cdm_association", -1)
         set(v) = prefs.edit().putInt("cdm_association", v).apply()
 
     companion object {
+        const val RESET_KEY_LOST = "eDEX Link was reset: this phone's link key is missing (restored from a backup or moved " +
+            "to a new phone). Remove the old pairing on the laptop and pair again with a new code."
         @Volatile private var instance: LinkSettings? = null
         fun get(context: Context) = instance ?: synchronized(this) {
             instance ?: LinkSettings(context.applicationContext).also { instance = it }
         }
+    }
+}
+
+enum class NotifMode(val label: String) {
+    AllExceptBlocked("Mirror all apps except the ones switched off"),
+    OnlyAllowed("Only the apps switched on"),
+}
+
+object NotifFilter {
+    /** Whether [pkg]'s notifications go to the laptop under [mode]. */
+    fun mirrored(pkg: String, mode: NotifMode, blocked: Set<String>, allowed: Set<String>): Boolean = when (mode) {
+        NotifMode.AllExceptBlocked -> pkg !in blocked
+        NotifMode.OnlyAllowed -> pkg in allowed
     }
 }

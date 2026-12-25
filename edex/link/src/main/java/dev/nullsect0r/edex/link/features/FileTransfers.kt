@@ -6,6 +6,9 @@ package dev.nullsect0r.edex.link.features
 
 import android.app.NotificationChannel
 import android.app.NotificationManager
+import android.app.PendingIntent
+import android.content.BroadcastReceiver
+import android.content.Intent
 import android.content.ContentValues
 import android.content.Context
 import android.net.Uri
@@ -15,6 +18,8 @@ import android.provider.MediaStore
 import android.provider.OpenableColumns
 import android.util.Log
 import androidx.core.app.NotificationCompat
+import dev.nullsect0r.edex.link.LinkSettings
+import dev.nullsect0r.edex.link.net.BulkPlanner
 import dev.nullsect0r.edex.link.net.LinkSession
 import dev.nullsect0r.edex.link.proto.Crypto
 import kotlinx.coroutines.CoroutineExceptionHandler
@@ -36,16 +41,53 @@ import java.io.RandomAccessFile
 import java.security.MessageDigest
 import java.util.concurrent.ConcurrentHashMap
 
+/** Checks on what the laptop sends (pure, unit-tested): ids and hashes become file names, sizes bound disk use. */
+object FileChecks {
+    /** Largest file accepted from the laptop (16 GiB). */
+    const val MAX_SIZE = 16L shl 30
+    private val XFER = Regex("^[0-9a-f]{32}$")
+    private val SHA = Regex("^[0-9a-f]{64}$")
+
+    fun xferId(id: String?) = id != null && XFER.matches(id)
+    fun sha256(sha: String?) = sha != null && SHA.matches(sha)
+    fun size(size: Long?) = size != null && size in 0..MAX_SIZE
+
+    /** What to write of a chunk at [off] of [len] bytes when [written] of [size] are held. */
+    sealed interface Slice {
+        /** Not the next contiguous bytes (a gap or a repeat): wait for the resume. */
+        data object Skip : Slice
+        /** The chunk reaches past the announced size: the transfer is broken. */
+        data object Overflow : Slice
+        data class Write(val skip: Int, val count: Int) : Slice
+    }
+
+    /**
+     * Where the next outgoing chunk starts. The receiver only takes contiguous bytes, so when the chosen link
+     * changes (a different connection than the last chunk went out on) chunks still in flight on the old one
+     * are lost: resume from what the receiver acknowledged instead of carrying on at [offset].
+     */
+    fun <L> nextOffset(previous: L?, current: L, offset: Long, acked: Long): Long =
+        if (previous != null && previous !== current) acked else offset
+
+    fun slice(written: Long, size: Long, off: Long, len: Int): Slice = when {
+        off < 0 || off + len > size -> Slice.Overflow
+        off > written || off + len <= written -> Slice.Skip
+        else -> (written - off).toInt().let { skip -> Slice.Write(skip, len - skip) }
+    }
+}
+
 class FileTransfers(private val context: Context, private val session: LinkSession, private val enabled: () -> Boolean) {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO + CoroutineExceptionHandler { _, e -> Log.w("EdexLink", "file transfer", e) })
     private val outDir = File(context.cacheDir, "edexlink-out").apply { mkdirs() }
     private val inDir = File(context.cacheDir, "edexlink-in").apply { mkdirs() }
 
-    private class Outgoing(val id: String, val file: File, val name: String, val mime: String, val size: Long, val sha: String) {
+    private class Outgoing(val id: String, val file: File, val name: String, val mime: String, val size: Long, val sha: String, val quiet: Boolean = false) {
         @Volatile var acked = 0L
         @Volatile var accepted = false
         /** All bytes went out on a link that stayed up; only a link change (resume) sends again. */
         @Volatile var sentAll = false
+        /** Trickling over Bluetooth (big file, nothing faster came up): progress shows an ETA. */
+        @Volatile var trickle = false
         var job: Job? = null
     }
     private class Incoming(val id: String, val name: String, val mime: String, val size: Long, val sha: String, val part: File) {
@@ -55,18 +97,36 @@ class FileTransfers(private val context: Context, private val session: LinkSessi
 
     private val outgoing = ConcurrentHashMap<String, Outgoing>()
     private val incoming = ConcurrentHashMap<String, Incoming>()
+    /** Outgoing ids from the moment [share] takes them until the transfer ends (a repeated file.get is ignored). */
+    private val reserved: MutableSet<String> = ConcurrentHashMap.newKeySet()
+    private val nm = context.getSystemService(NotificationManager::class.java)
+    /** Transfers with a live progress notification, and when it was last posted (progress is throttled). */
+    private val lastPost = ConcurrentHashMap<String, Long>()
 
     // ---- phone → laptop -------------------------------------------------------------------------------
 
-    /** Copies [uri] (from the share sheet) into app storage so the offer survives restarts, then offers it. */
-    fun share(uri: Uri) = scope.launch {
-        if (!enabled()) return@launch
+    /**
+     * Copies [uri] (from the share sheet) into app storage so the offer survives restarts, then offers it.
+     * [xferId] answers a laptop's file.get (text attachments); those transfers are [notify]-free.
+     */
+    fun share(uri: Uri, xferId: String? = null, displayName: String? = null, mimeType: String? = null, notify: Boolean = true): Job? {
+        // The id names the app-private copy, so only the protocol's 128-bit hex is accepted.
+        if (xferId != null && !FileChecks.xferId(xferId)) { Log.w("EdexLink", "file.get: bad xfer_id"); return null }
+        val id = xferId ?: Crypto.randomId()
+        if (!reserved.add(id)) return null // the laptop asked twice for the same transfer
+        return scope.launch { shareNow(uri, id, xferId != null, displayName, mimeType, notify) }
+    }
+
+    private fun shareNow(uri: Uri, id: String, answersGet: Boolean, displayName: String?, mimeType: String?, notify: Boolean) {
+        val xferId = id.takeIf { answersGet }
+        if (!enabled()) { reserved.remove(id); xferId?.let { reject(it, "declined") }; return }
         val cr = context.contentResolver
-        var name = "file"; var size = -1L
-        cr.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME, OpenableColumns.SIZE), null, null, null)?.use { c ->
-            if (c.moveToFirst()) { name = c.getString(0) ?: name; size = c.getLong(1) }
+        var name = displayName ?: "file"; var size = -1L
+        if (displayName == null) runCatching {
+            cr.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME, OpenableColumns.SIZE), null, null, null)?.use { c ->
+                if (c.moveToFirst()) { name = c.getString(0) ?: name; size = c.getLong(1) }
+            }
         }
-        val id = Crypto.randomId()
         val copy = File(outDir, id)
         val md = MessageDigest.getInstance("SHA-256")
         val copied = runCatching {
@@ -74,26 +134,66 @@ class FileTransfers(private val context: Context, private val session: LinkSessi
                 val buf = ByteArray(256 * 1024)
                 while (true) { val n = input.read(buf); if (n < 0) break; md.update(buf, 0, n); out.write(buf, 0, n) }
             } } != null
-        }.onFailure { Log.w("EdexLink", "share: can't read $uri", it) }.getOrDefault(false)
-        if (!copied) { copy.delete(); notify(id.hashCode(), "Couldn't read $name", 0, 0); return@launch }
-        val o = Outgoing(id, copy, name, cr.getType(uri) ?: "application/octet-stream", copy.length(), Crypto.hex(md.digest()))
+        }.onFailure { Log.w("EdexLink", "share: can't read the shared file", it) }.getOrDefault(false)
+        if (!copied) {
+            copy.delete(); reserved.remove(id)
+            if (xferId != null) reject(xferId, "declined") else done(id, "Couldn't read $name")
+            return
+        }
+        val o = Outgoing(id, copy, name, mimeType ?: cr.getType(uri) ?: "application/octet-stream", copy.length(), Crypto.hex(md.digest()), quiet = !notify)
         outgoing[id] = o
-        notify(id.hashCode(), "Sending $name", 0, o.size)
+        if (!o.quiet) progress(id, "Sending $name", 0, o.size)
         session.send("file.offer", buildJsonObject {
             put("xfer_id", JsonPrimitive(id)); put("name", JsonPrimitive(name)); put("size", JsonPrimitive(o.size))
             put("mime", JsonPrimitive(o.mime)); put("sha256", JsonPrimitive(o.sha)); put("mtime", JsonPrimitive(System.currentTimeMillis()))
         })
     }
 
+    private fun allowed(t: LinkSettings.Transport) = t !in LinkSettings.get(context).disabledTransports.value
+
+    /**
+     * Sends from what the laptop holds, on the fastest link. The bulk rule (PROTOCOL §6.4 v1.2): a file larger
+     * than bulk_max_bt_bytes doesn't start while Bluetooth is the only link; the phone raises its hotspot
+     * first, then tries the relay, and only then trickles over Bluetooth with an ETA.
+     */
     private fun pump(o: Outgoing) {
         o.job?.cancel()
         o.job = scope.launch {
             var offset = o.acked
+            var triedP2p = false; var triedRelay = false
+            var lastLink: Any? = null
             RandomAccessFile(o.file, "r").use { raf ->
                 while (isActive && offset < o.size) {
-                    val link = session.bulkLink()
-                    if (link == null) { delay(1000); offset = o.acked; continue }
-                    val chunk = if (link.link == "bt") 16 * 1024 else 256 * 1024
+                    val plan = BulkPlanner.plan(
+                        remainingBytes = o.size - offset, sizeBytes = o.size, bulkMaxBtBytes = session.bulkMaxBtBytes,
+                        links = session.openLinks(), p2pAllowed = allowed(LinkSettings.Transport.WifiDirect),
+                        relayAllowed = allowed(LinkSettings.Transport.Relay), triedP2p = triedP2p, triedRelay = triedRelay,
+                    )
+                    val name = when (plan) {
+                        BulkPlanner.Plan.Wait -> { delay(1000); offset = o.acked; lastLink = null; continue }
+                        BulkPlanner.Plan.RaiseP2p -> {
+                            triedP2p = true
+                            if (!o.quiet) progress(o.id, "Starting Wi-Fi for ${o.name}…", o.acked, o.size)
+                            runCatching { session.fastLinkRaiser?.invoke(true, false) }
+                            continue
+                        }
+                        BulkPlanner.Plan.TryRelay -> {
+                            triedRelay = true
+                            if (!o.quiet) progress(o.id, "Trying the relay for ${o.name}…", o.acked, o.size)
+                            runCatching { session.fastLinkRaiser?.invoke(false, true) }
+                            continue
+                        }
+                        is BulkPlanner.Plan.Trickle -> {
+                            if (!o.trickle) { o.trickle = true; notifyTrickle(o) }
+                            "bt"
+                        }
+                        is BulkPlanner.Plan.Send -> { if (plan.link != "bt") o.trickle = false; plan.link }
+                    }
+                    val link = session.link(name) ?: continue
+                    // The laptop drops out-of-order chunks: after a link switch resume from its ack.
+                    offset = FileChecks.nextOffset(lastLink, link, offset, o.acked)
+                    lastLink = link
+                    val chunk = BulkPlanner.chunkBytes(link.link)
                     val n = minOf(chunk.toLong(), o.size - offset).toInt()
                     val buf = ByteArray(n); raf.seek(offset); raf.readFully(buf)
                     val ok = session.sendBinary(buildJsonObject { put("xfer_id", JsonPrimitive(o.id)); put("offset", JsonPrimitive(offset)) }, buf, link)
@@ -108,17 +208,25 @@ class FileTransfers(private val context: Context, private val session: LinkSessi
 
     private fun onOffer(b: JsonObject) {
         val id = b["xfer_id"]?.jsonPrimitive?.content ?: return
+        if (!FileChecks.xferId(id)) { Log.w("EdexLink", "file.offer: bad xfer_id"); return }
         if (!enabled()) { reject(id, "declined"); return }
-        val size = b["size"]?.jsonPrimitive?.longOrNull ?: return
-        val sha = b["sha256"]?.jsonPrimitive?.content ?: return
+        if (incoming.containsKey(id)) return // a replayed offer: the transfer is already running
+        val size = b["size"]?.jsonPrimitive?.longOrNull
+        val sha = b["sha256"]?.jsonPrimitive?.content
+        // The sha256 names the partial file; the size bounds what's written.
+        if (!FileChecks.sha256(sha) || size == null || size < 0) { reject(id, "declined"); return }
+        if (!FileChecks.size(size)) { reject(id, "too_big"); return }
+        sha!!
         if (inDir.usableSpace < size + 50L * 1024 * 1024) { reject(id, "space"); return }
+        // One transfer per content: an older offer of the same file would write the same partial file.
+        incoming.values.filter { it.sha == sha }.forEach { old -> incoming.remove(old.id); clear(old.id) }
         // Resume by content: a partial file for the same sha256 keeps its bytes even under a new xfer_id.
         val part = File(inDir, "$sha.part").let { if (it.length() > size) { it.delete(); it } else it }
         val inc = Incoming(id, sanitize(b["name"]?.jsonPrimitive?.content ?: "file"), b["mime"]?.jsonPrimitive?.content ?: "application/octet-stream", size, sha, part)
         incoming[id] = inc
-        notify(id.hashCode(), "Receiving ${inc.name}", inc.written, size)
+        progress(id, "Receiving ${inc.name}", inc.written, size)
         session.send("file.accept", buildJsonObject { put("xfer_id", JsonPrimitive(id)); put("offset", JsonPrimitive(inc.written)) })
-        if (inc.written == size) finish(inc)
+        if (inc.written == size) synchronized(inc) { finish(inc) }
     }
 
     /** A chunk (binary frame). Only the next contiguous bytes are written; others wait for the resume. */
@@ -127,15 +235,25 @@ class FileTransfers(private val context: Context, private val session: LinkSessi
         val off = header["offset"]?.jsonPrimitive?.longOrNull ?: return
         val inc = incoming[id] ?: return
         synchronized(inc) {
-            if (off > inc.written) return
-            val skip = (inc.written - off).toInt()
-            if (skip >= data.size) return
-            RandomAccessFile(inc.part, "rw").use { it.seek(inc.written); it.write(data, skip, data.size - skip) }
-            inc.written += data.size - skip
+            if (incoming[id] !== inc) return
+            when (val s = FileChecks.slice(inc.written, inc.size, off, data.size)) {
+                FileChecks.Slice.Skip -> return
+                FileChecks.Slice.Overflow -> {
+                    // More bytes than offered: never write past the announced size; stop and tell the laptop.
+                    Log.w("EdexLink", "file chunk past the offered size; cancelling")
+                    session.send("file.cancel", buildJsonObject { put("xfer_id", JsonPrimitive(id)) })
+                    stopTransfer(id, "the laptop sent more than it offered")
+                    return
+                }
+                is FileChecks.Slice.Write -> {
+                    RandomAccessFile(inc.part, "rw").use { it.seek(inc.written); it.write(data, s.skip, s.count) }
+                    inc.written += s.count
+                }
+            }
             if (inc.written - inc.lastProgress >= 1_048_576 || inc.written == inc.size) {
                 inc.lastProgress = inc.written
                 session.send("file.progress", buildJsonObject { put("xfer_id", JsonPrimitive(id)); put("received", JsonPrimitive(inc.written)) })
-                notify(id.hashCode(), "Receiving ${inc.name}", inc.written, inc.size)
+                if (inc.written < inc.size) progress(id, "Receiving ${inc.name}", inc.written, inc.size)
             }
             if (inc.written == inc.size) finish(inc)
         }
@@ -151,7 +269,7 @@ class FileTransfers(private val context: Context, private val session: LinkSessi
         if (sha != inc.sha) {
             inc.part.delete()
             session.send("file.done", buildJsonObject { put("xfer_id", JsonPrimitive(inc.id)); put("ok", JsonPrimitive(false)); put("error", JsonPrimitive("sha256")) })
-            notify(inc.id.hashCode(), "${inc.name} arrived damaged and was discarded", -1, 0)
+            done(inc.id, "${inc.name} arrived damaged and was discarded")
             return
         }
         val saved = runCatching { saveToDownloads(inc) }.onFailure { Log.w("EdexLink", "save", it) }.isSuccess
@@ -159,7 +277,7 @@ class FileTransfers(private val context: Context, private val session: LinkSessi
         session.send("file.done", buildJsonObject {
             put("xfer_id", JsonPrimitive(inc.id)); put("ok", JsonPrimitive(saved)); put("error", if (saved) JsonNull else JsonPrimitive("space"))
         })
-        notify(inc.id.hashCode(), if (saved) "${inc.name} saved to Download/eDEX Link" else "Couldn't save ${inc.name}", -1, 0)
+        done(inc.id, if (saved) "${inc.name} saved to Download/eDEX Link" else "Couldn't save ${inc.name}")
     }
 
     private fun saveToDownloads(inc: Incoming) {
@@ -176,7 +294,7 @@ class FileTransfers(private val context: Context, private val session: LinkSessi
         }
     }
 
-    private fun reject(id: String, reason: String) =
+    fun reject(id: String, reason: String) =
         session.send("file.reject", buildJsonObject { put("xfer_id", JsonPrimitive(id)); put("reason", JsonPrimitive(reason)) })
 
     private fun sanitize(n: String) = n.replace(Regex("[\\\\/:*?\"<>|\\u0000-\\u001f]"), "_").take(180).ifBlank { "file" }
@@ -185,23 +303,57 @@ class FileTransfers(private val context: Context, private val session: LinkSessi
         val id = b["xfer_id"]?.jsonPrimitive?.content ?: return
         when (t) {
             "file.offer" -> onOffer(b)
-            "file.accept" -> outgoing[id]?.let { it.acked = b["offset"]?.jsonPrimitive?.longOrNull ?: 0; it.accepted = true; pump(it) }
+            "file.accept" -> outgoing[id]?.let { o ->
+                o.acked = (b["offset"]?.jsonPrimitive?.longOrNull ?: 0).coerceIn(0, o.size); o.accepted = true; pump(o)
+            }
             "file.progress" -> outgoing[id]?.let { o ->
-                o.acked = b["received"]?.jsonPrimitive?.longOrNull ?: o.acked
-                notify(id.hashCode(), "Sending ${o.name}", o.acked, o.size)
+                o.acked = (b["received"]?.jsonPrimitive?.longOrNull ?: o.acked).coerceIn(0, o.size)
+                if (!o.quiet && o.acked < o.size) { if (o.trickle) notifyTrickle(o) else progress(id, "Sending ${o.name}", o.acked, o.size) }
                 if (o.job?.isActive != true && !o.sentAll && o.acked < o.size) pump(o)
             }
             "file.done" -> outgoing.remove(id)?.let { o ->
-                o.job?.cancel(); o.file.delete()
+                o.job?.cancel(); o.file.delete(); reserved.remove(id)
                 val ok = b["ok"]?.jsonPrimitive?.content == "true"
-                notify(id.hashCode(), if (ok) "${o.name} sent to the laptop" else "Sending ${o.name} failed", -1, 0)
+                if (!o.quiet) done(id, if (ok) "${o.name} sent to the laptop" else "Sending ${o.name} failed")
             }
-            "file.reject" -> outgoing.remove(id)?.let { o -> o.job?.cancel(); o.file.delete(); notify(id.hashCode(), "The laptop declined ${o.name}", -1, 0) }
-            "file.cancel" -> {
-                outgoing.remove(id)?.let { it.job?.cancel(); it.file.delete() }
-                incoming.remove(id)
+            "file.reject" -> outgoing.remove(id)?.let { o ->
+                o.job?.cancel(); o.file.delete(); reserved.remove(id)
+                if (!o.quiet) done(id, "The laptop declined ${o.name}")
             }
+            "file.cancel" -> stopTransfer(id, "cancelled on the laptop")
         }
+    }
+
+    /** The Cancel action on a progress notification: tell the laptop and stop. */
+    fun cancel(id: String) {
+        if (outgoing[id] == null && incoming[id] == null) { clear(id); return }
+        session.send("file.cancel", buildJsonObject { put("xfer_id", JsonPrimitive(id)) })
+        stopTransfer(id, "cancelled")
+    }
+
+    private fun stopTransfer(id: String, why: String) {
+        val o = outgoing.remove(id)
+        val inc = incoming.remove(id)
+        if (o != null) {
+            o.job?.cancel(); o.file.delete(); reserved.remove(id)
+            if (!o.quiet) done(id, "Sending ${o.name}: $why")
+        }
+        if (inc != null) {
+            synchronized(inc) { inc.part.delete() }
+            done(id, "Receiving ${inc.name}: $why")
+        }
+        if (o == null && inc == null) clear(id) // nothing tracked any more: just make sure no progress bar is left
+    }
+
+    /**
+     * The link stopped (service stop, unpair): stop the pumps and remove every progress notification. Partial
+     * incoming files stay, so the same content resumes next time; outgoing copies are dropped.
+     */
+    fun stop() {
+        scope.coroutineContext[Job]?.cancel()
+        outgoing.values.forEach { it.file.delete() }
+        outgoing.clear(); incoming.clear(); reserved.clear()
+        lastPost.keys.toList().forEach { clear(it) }
     }
 
     /** After a link switch: restart outgoing pumps from what the laptop holds. */
@@ -209,11 +361,63 @@ class FileTransfers(private val context: Context, private val session: LinkSessi
         outgoing.values.filter { it.accepted && it.acked < it.size }.forEach { if (it.job?.isActive != true) { it.sentAll = false; pump(it) } }
     }
 
-    private fun notify(id: Int, title: String, done: Long, total: Long) {
-        val nm = context.getSystemService(NotificationManager::class.java)
-        nm.createNotificationChannel(NotificationChannel("edex_link_files", "eDEX Link transfers", NotificationManager.IMPORTANCE_LOW))
-        val b = NotificationCompat.Builder(context, "edex_link_files").setSmallIcon(android.R.drawable.stat_sys_download).setContentTitle(title).setSilent(true)
-        if (done >= 0 && total > 0) b.setProgress(1000, (done * 1000 / total).toInt(), false).setOngoing(true)
-        nm.notify(id, b.build())
+    private fun notifyTrickle(o: Outgoing) {
+        if (o.quiet) return
+        val mins = (BulkPlanner.etaS(o.size - o.acked, BulkPlanner.BT_BYTES_PER_S) + 59) / 60
+        progress(o.id, "Sending ${o.name} over Bluetooth · about $mins min left", o.acked, o.size)
+    }
+
+    /** A transfer is running: an outgoing pump is active, or incoming chunks moved in the last 2 minutes. */
+    fun busy(): Boolean = outgoing.values.any { it.job?.isActive == true } ||
+        (incoming.values.any { it.written < it.size } && System.currentTimeMillis() - session.lastBulkMs < 120_000)
+
+    // Notifications are tagged per transfer (one fixed id), so they never collide with other features' ids.
+    private fun builder(title: String) = NotificationCompat.Builder(context, CHANNEL)
+        .setSmallIcon(android.R.drawable.stat_sys_download).setContentTitle(title).setSilent(true)
+
+    private fun channel() =
+        nm.createNotificationChannel(NotificationChannel(CHANNEL, "eDEX Link transfers", NotificationManager.IMPORTANCE_LOW))
+
+    /**
+     * An ongoing progress notification with a Cancel action. Posts are throttled (Android drops updates
+     * above ~5/s), and a timeout removes it should a transfer stall with nothing left to end it.
+     */
+    private fun progress(xfer: String, title: String, done: Long, total: Long) {
+        if (total <= 0) return
+        val now = System.currentTimeMillis()
+        val last = lastPost[xfer]
+        if (last != null && now - last < 500) return
+        lastPost[xfer] = now
+        channel()
+        val cancel = PendingIntent.getBroadcast(context, xfer.hashCode(), Intent(context, CancelReceiver::class.java).putExtra(EXTRA_XFER, xfer),
+            PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
+        nm.notify(tag(xfer), NOTIFICATION_ID, builder(title).setProgress(1000, (done.coerceIn(0, total) * 1000 / total).toInt(), false)
+            .setOngoing(true).setTimeoutAfter(STALL_TIMEOUT_MS)
+            .addAction(android.R.drawable.ic_menu_close_clear_cancel, "Cancel", cancel).build())
+    }
+
+    /** The final state: the progress notification is removed and a fresh, dismissable one posted (never dropped as an update). */
+    private fun done(xfer: String, title: String) {
+        clear(xfer)
+        channel()
+        nm.notify(tag(xfer), NOTIFICATION_ID, builder(title).setAutoCancel(true).build())
+    }
+
+    private fun clear(xfer: String) { lastPost.remove(xfer); nm.cancel(tag(xfer), NOTIFICATION_ID) }
+
+    class CancelReceiver : BroadcastReceiver() {
+        override fun onReceive(context: Context, intent: Intent) {
+            val id = intent.getStringExtra(EXTRA_XFER) ?: return
+            dev.nullsect0r.edex.link.LinkRuntime.features?.files?.cancel(id)
+                ?: context.getSystemService(NotificationManager::class.java).cancel(tag(id), NOTIFICATION_ID)
+        }
+    }
+
+    private companion object {
+        const val EXTRA_XFER = "xfer_id"
+        const val CHANNEL = "edex_link_files"
+        const val NOTIFICATION_ID = 4786
+        const val STALL_TIMEOUT_MS = 10 * 60_000L
+        fun tag(xfer: String) = "edexlink-xfer:$xfer"
     }
 }

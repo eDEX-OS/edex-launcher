@@ -17,6 +17,10 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.material3.minimumInteractiveComponentSize
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontWeight
@@ -75,9 +79,18 @@ fun AetherisStatusCard(modifier: Modifier = Modifier) {
         },
         style = Ae.label12,
         modifier = modifier
+            // 48 dp touch target around the (smaller) card; screen readers get one sentence.
+            .clickable(role = Role.Button, onClickLabel = "Open Aetheris") { AetherisOpen.open(context, "main") }
+            .minimumInteractiveComponentSize()
+            .clearAndSetSemantics {
+                contentDescription = when {
+                    offline -> "Aetheris is offline."
+                    l == null -> "Aetheris status is loading."
+                    else -> "Aetheris status: ${l.second}."
+                }
+            }
             .border(1.dp, Ae.line)
             .background(Ae.ink2.copy(alpha = 0.82f))
-            .clickable { AetherisOpen.open(context, "main") }
             .padding(horizontal = 14.dp, vertical = 9.dp),
     )
 }

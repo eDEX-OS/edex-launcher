@@ -20,10 +20,12 @@
             android:excludeFromRecents="true"
             android:theme="@style/Theme.Edex.Sheet"
             android:windowSoftInputMode="adjustResize" />
-        <!-- eDEX: Aetheris pairing and status; also routes the chat action -->
+        <!-- eDEX: Aetheris pairing and status; also routes the chat action. Not exported: the chat action
+             (from our own search action, package-scoped) can send messages as the owner, so other apps
+             must not reach it. -->
         <activity
             android:name=".edex.aetheris.AetherisActivity"
-            android:exported="true"
+            android:exported="false"
             android:label="Aetheris"
             android:launchMode="singleTop"
             android:taskAffinity="${applicationId}.aetheris"
@@ -33,13 +35,21 @@
                 <action android:name="dev.nullsect0r.edex.AETHERIS_CHAT" />
                 <category android:name="android.intent.category.DEFAULT" />
             </intent-filter>
+        </activity>
+        <!-- eDEX: the only public way in: aetheris://pair links (QR codes). Prefills the pair screen;
+             pairing always needs a tap. AetherisActivity ignores the chat action through this alias. -->
+        <activity-alias
+            android:name=".edex.aetheris.AetherisPairLink"
+            android:exported="true"
+            android:label="Aetheris"
+            android:targetActivity=".edex.aetheris.AetherisActivity">
             <intent-filter>
                 <action android:name="android.intent.action.VIEW" />
                 <category android:name="android.intent.category.DEFAULT" />
                 <category android:name="android.intent.category.BROWSABLE" />
                 <data android:scheme="aetheris" android:host="pair" />
             </intent-filter>
-        </activity>
+        </activity-alias>
 
 
         <activity

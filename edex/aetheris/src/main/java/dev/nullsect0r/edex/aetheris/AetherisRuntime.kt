@@ -14,6 +14,7 @@ import android.util.Log
 import androidx.core.app.NotificationCompat
 import androidx.core.app.NotificationManagerCompat
 import androidx.core.content.ContextCompat
+import kotlinx.coroutines.CoroutineExceptionHandler
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -30,7 +31,8 @@ object AetherisRuntime {
     private const val TAG = "EdexAetheris"
     private const val CHANNEL = "aetheris"
 
-    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO +
+        CoroutineExceptionHandler { _, e -> Log.w(TAG, "runtime", e) })
     private var job: Job? = null
 
     fun chatIntent(context: Context, query: String? = null): Intent =
@@ -38,19 +40,46 @@ object AetherisRuntime {
             .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
             .apply { if (query != null) putExtra(EXTRA_QUERY, query) }
 
-    /** Idempotent. Runs the loops whenever the launcher is paired. */
-    fun start(context: Context) {
-        if (job != null) return
+    /**
+     * Idempotent, any thread. Runs the loops whenever the launcher is paired. The store (encrypted prefs, the
+     * KeyStore) opens inside the coroutine, never on the caller's thread.
+     */
+    @Synchronized fun start(context: Context) {
+        if (job?.isActive == true) return
         val app = context.applicationContext
-        val store = AetherisStore.get(app)
         job = scope.launch {
+            val store = AetherisStore.get(app)
             store.session.collectLatest {
+                // Paired, unpaired or signed out: the widget shows it now, not at its next 30-minute update.
+                launch { refreshWidget(app) }
                 if (!store.paired.value) return@collectLatest
                 val client = AetherisClient.get(store)
                 runCatching { client.rotateIfDue() }.onFailure { Log.w(TAG, "rotate", it) }
                 launch { loop("channel") { client.channel("notify") { onChannel(app, client, it) } } }
-                launch { loop("stream") { if (store.notifications) client.stream(store.lastEventId.takeIf { it > 0 }) { onStream(app, store, it) } else delay(10_000) } }
-                launch { while (isActive) { AetherisWidget.refreshAll(app); delay(15 * 60_000L) } }
+                launch { streamLoop(app, store, client) }
+                launch { while (isActive) { delay(15 * 60_000L); refreshWidget(app) } }
+            }
+        }
+    }
+
+    private suspend fun refreshWidget(app: Context) {
+        runCatching { AetherisWidget.refreshAll(app) }.onFailure { if (it is kotlinx.coroutines.CancellationException) throw it; Log.w(TAG, "widget", it) }
+    }
+
+    /**
+     * The notification stream, only while it's worth anything: notifications on and the Aetheris app not
+     * installed (the app gets the same events and notifies itself; everything here would be dropped). Each open
+     * stream is pinged by the server every 15 s, which keeps the radio awake. After a pause the stream starts
+     * from now rather than replaying what the app already showed.
+     */
+    private suspend fun CoroutineScope.streamLoop(app: Context, store: AetherisStore, client: AetherisClient) {
+        var paused = false
+        loop("stream") {
+            if (!store.notifications || AetherisLinks.appInstalled(app)) { paused = true; delay(60_000) }
+            else {
+                val from = if (paused) null else store.lastEventId.takeIf { it > 0 }
+                paused = false
+                client.stream(from) { onStream(app, store, it) }
             }
         }
     }
@@ -62,7 +91,9 @@ object AetherisRuntime {
                 block(); backoff = 2_000L
             } catch (e: AetherisException) {
                 Log.w(TAG, "$name: ${e.status} ${e.message}")
-                if (e.status == 401 || e.status == 403) return
+                // A real sign-out bumps the session and cancels this loop; a 401 for a just-rotated
+                // token is retried with the new one.
+                if (e.status == 403) return
             } catch (e: Exception) {
                 Log.w(TAG, "$name: ${e.message}")
             }
@@ -128,6 +159,16 @@ object AetherisRuntime {
             .setPriority(if (high) NotificationCompat.PRIORITY_HIGH else NotificationCompat.PRIORITY_DEFAULT)
             .setContentIntent(pi)
             .setAutoCancel(true)
+            // The lock screen shows only that something arrived, never the text.
+            .setVisibility(NotificationCompat.VISIBILITY_PRIVATE)
+            .setPublicVersion(
+                NotificationCompat.Builder(context, CHANNEL)
+                    .setSmallIcon(android.R.drawable.stat_notify_chat)
+                    .setContentTitle("Aetheris: new message")
+                    .setContentIntent(pi)
+                    .setAutoCancel(true)
+                    .build()
+            )
             .build()
         NotificationManagerCompat.from(context).notify(id, n)
     }

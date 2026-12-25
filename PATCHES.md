@@ -17,11 +17,14 @@ All new code lives in `edex/*` modules. Every touched upstream file is listed he
 | `app/ui/.../settings/appearance/AppearanceSettingsScreen.kt` | Look preference at top (1 line) | M1 looks UI (new: `ui/edex/EdexLookPreference.kt`, `res/values/edex_strings.xml`) |
 | `settings.gradle.kts`, `app/ui/build.gradle.kts` | include/depend on `:edex:wallpaper` | M2 live backgrounds module |
 | `app/ui/.../launcher/scaffold/LauncherScaffold.kt` | `LaunchedEffect` feeding scaffold drag offset to `EdexParallax` (wallpaper offsets) | M2 gesture parallax |
-| `docs/docs/user-guide/customization/themed-icons.md` | dropped one named icon-pack example | product rule: general icon-pack support only, no specific pack named |
+| `docs/docs/user-guide/customization/themed-icons.md` | dropped the named icon-pack examples | product rule: general icon-pack support only, no specific pack named |
+| `services/icons/.../loaders/GrayscaleMapIconPackInstaller.kt` | removed the pack-name comment after a supported package id (the id itself stays so themed icons keep working) | product rule: no specific pack named |
+| `docs/.vitepress/config.mts` | `srcExclude: ['RELEASING.md']` | maintainer release notes (new: `docs/RELEASING.md`, `scripts/edex-release*.sh`) stay off the docs site |
+| `docs/docs/user-guide/sidebar.ts`, `readme.md` | "eDEX features" sidebar group and readme section | user docs for eDEX features (new: `docs/docs/user-guide/edex/*.md`) |
 | `settings.gradle.kts`, `app/ui/build.gradle.kts` | include/depend on `:edex:aetheris` | M4 Aetheris module |
 | `app/ui/src/main/AndroidManifest.xml` | `AetherisActivity` (chat action + `aetheris://pair` link) | M4 pairing + chat |
 | `app/ui/.../settings/integrations/IntegrationsSettingsScreen.kt` | Aetheris entry (1 line) | M4 |
-| `app/ui/.../launcher/SharedLauncherActivity.kt` | `AetherisRuntime.start()` (1 line) | M4 channel/notifications while the launcher lives |
+| `app/ui/.../launcher/SharedLauncherActivity.kt` | `AetherisRuntime.start()`, `LinkService.startIfPaired()`, `autoCheck()` in one `lifecycleScope.launch(Dispatchers.IO)` block (+2 imports) | M4 channel/notifications while the launcher lives; eDEX startup work (KeyStore, SQLite, prefs) off the main thread |
 | `app/app/build.gradle.kts` (M5) | `edex-release` signing from env, `play` flavour, versionCode scheme | Play closed test (new: `app/app/src/play/AndroidManifest.xml`, `edex/store/*`) |
 | `core/base/.../icons/LauncherIcon.kt` | `LauncherIconRenderSettings.bgOpacity`; background layer drawn at that opacity, monochrome highlights fade with it | Icon background setting (0.1.2) |
 | `app/ui/.../component/ShapedLauncherIcon.kt` | reads `EdexLookSettings.iconBackgroundOpacity`; themed glyphs use the accent colour below 50 % | Icon background setting (0.1.2) |
@@ -34,9 +37,27 @@ All new code lives in `edex/*` modules. Every touched upstream file is listed he
 | `app/ui/.../settings/SettingsActivity.kt` | `LinkSettingsRoute` entry + `edex_link` start route | eDEX Link settings page |
 | `app/ui/.../settings/integrations/IntegrationsSettingsScreen.kt` | eDEX Link entry (1 line) | eDEX Link |
 | `app/app/src/default/AndroidManifest.xml` (new) | SMS permissions, GitHub (default) flavour only | eDEX Link SMS-database fallback |
+| `app/app/src/default/AndroidManifest.xml` (0.3.0) | `REQUEST_IGNORE_BATTERY_OPTIMIZATIONS`, GitHub (default) flavour only | eDEX Link asks for the battery exemption directly; Play keeps the general settings list |
 | `app/app/build.gradle.kts` (0.1.5) | `defaultImplementation` okhttp for the updater | GitHub-build self-updater (new: `app/app/src/default/java/dev/nullsect0r/edex/update/Updater.kt`, provider + receiver in `src/default/AndroidManifest.xml`) |
 | `app/ui/.../settings/about/AboutSettingsScreen.kt` | Updates section (1 line, shows only when a controller exists) | 0.1.5 updater |
 | `app/ui/.../settings/SettingsActivity.kt` | `edex_about` start route | update notification |
 | `app/ui/.../launcher/SharedLauncherActivity.kt` | `EdexUpdates.controller?.autoCheck()` | daily background check |
 | `app/ui/.../launcher/widgets/clock/ClockWidget.kt` (0.1.5) | clock column height measured; `StatusCardSlot` places the card | status widget position |
 | `core/preferences/.../Module.kt` (0.1.5) | `EdexLookBackup` registered as Backupable | eDEX settings in backups |
+| `app/ui/src/main/java/de/mm20/launcher2/ui/component/NavBarEffects.kt` | charging bubbles only while resumed, 30 fps, not when full | upstream #2131: ~97 % CPU at 120 Hz while charging |
+| `app/ui/.../component/preferences/{Preference,SwitchPreference,ListPreference}.kt` | `Preference.onClick` nullable (no click action when absent); switch row `toggleable(role = Switch)` with a visual-only `Switch`; list rows `selectable(role = RadioButton)` | accessibility: one focus stop, state and role announced |
+| `app/ui/.../launcher/widgets/external/AppWidgetHost.kt` | widget views get a context that adds `FLAG_ACTIVITY_NEW_TASK` and swallows `ActivityNotFoundException` | upstream #2024: tapping a link in a widget restarted the launcher |
+| `app/ui/.../ktx/CornerBasedShape.kt` | `animateShapeAsState` clamps corner sizes to >= 0 | upstream #2066: spring overshoot crashed with "Corner size in Px can't be negative" |
+| `app/ui/src/main/AndroidManifest.xml` (review) | `AetherisActivity` not exported; `aetheris://pair` on an exported `AetherisPairLink` alias | other apps can't send chat messages as the owner |
+| `app/app/src/main/res/xml/{full_backup_rules,data_extraction_rules}.xml` | exclude `edex_aetheris.xml`, `edex_link*.xml`, `edex_link.db` | pairing/Link state is bound to Keystore keys that don't restore |
+| `data/search-actions/.../SearchActionService.kt`, `app/ui/.../launcher/search/SearchVM.kt` | `EdexSearchActionHooks.build()` results added per query after the regular actions (1 line); launch-on-Enter never picks a Link action (SearchVM, 2 lines) | eDEX Link search actions "Send clipboard / Ring laptop / Send file to laptop" while paired (new: `data/search-actions/.../EdexSearchActionHooks.kt`, `app/ui/.../ui/edex/link/LinkSearchActions.kt`) |
+| `app/ui/.../launcher/SharedLauncherActivity.kt` | `LinkSearchActions.register()` (1 line) | eDEX Link search actions |
+| `app/app/build.gradle.kts` (0.2.2) | `defaultImplementation(project(":edex:link"))` | the SMS-database texts source lives in the GitHub flavour only (new: `app/app/src/default/java/dev/nullsect0r/edex/link/sms/*`, provider in `src/default/AndroidManifest.xml`); Play/F-Droid carry neither code nor SMS/call-log permissions |
+| `app/app/src/default/AndroidManifest.xml` (0.2.2) | `READ_CALL_LOG` added, `RECEIVE_SMS` dropped (ContentObserver covers new messages), `LinkTextsInit` provider | caller number on call alerts; SMS fallback registration |
+| `data/notifications/.../NotificationService.kt` | `NotificationHooks.listener` called from `onNotificationPosted`/`onNotificationRemoved` (2 lines) | eDEX Link mirrors notifications through the launcher's single listener (new: `NotificationHooks.kt`) |
+| `.gitignore` | `PLAN.md` | local planning notes stay out of the repo |
+| `readme.md` (licensing) | restored the Kvaesitso copyright line and the "plugins/sdk and core/shared are Apache-2.0" note | upstream notices kept |
+| `app/ui/.../settings/about/AboutSettingsScreen.kt` (licensing) | "eDEX Launcher" category with the source link (AGPL-3.0 §13) and "Based on Kvaesitso by MM20"; licence summary says AGPL-3.0-or-later; upstream Sponsors/GitHub/Telegram/F-Droid entries relabelled "Kvaesitso (upstream) …" | in-app credit and source offer |
+| `core/base/.../licenses/AppLicense.kt` | AGPL-3.0 name/text (new: `res/raw/license_agpl_3.txt`, `res/values/edex_licenses.xml`), eDEX + Kvaesitso copyright, eDEX repo URL | the app as a whole is AGPL-3.0-or-later |
+| `core/base/.../licenses/OpenSourceLicenses.kt` | IBM Plex, ZXing, ZXing Android Embedded entries | in-app credits for eDEX's fonts and libraries |
+| `fastlane/metadata/android/en-US/{full,short}_description.txt` | eDEX text (from `edex/store/listing.md`, F-Droid build specifics) | F-Droid listing |

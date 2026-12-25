@@ -19,7 +19,12 @@ class LinkFeatures(private val context: Context, private val session: LinkSessio
     val clip = ClipSync(context, session) { on(LinkFeature.Clipboard) }
     val files = FileTransfers(context, session) { on(LinkFeature.Files) }
     val media = MediaBridge(context, session) { on(LinkFeature.Media) }
-    val texts = SmsTexts(context, session) { on(LinkFeature.Sms) }
+    /** SMS-database texts: registered by the GitHub build only (see [TextsRegistry]). */
+    val texts: TextsSource = TextsRegistry.create(TextsHost(context, session,
+        enabled = { on(LinkFeature.Sms) },
+        offer = { uri, id, name, mime -> files.share(uri, xferId = id, displayName = name, mimeType = mime, notify = false) },
+        reject = { id -> files.reject(id, "declined") },
+    ))
 
     /** What hello announces: implemented features the user has turned on. */
     fun announced(): List<String> = buildList {
@@ -34,15 +39,20 @@ class LinkFeatures(private val context: Context, private val session: LinkSessio
     }
 
     fun start() { notif.start(); calls.start(); media.start(); texts.start() }
-    fun stop() { notif.stop(); calls.stop(); media.stop(); texts.stop(); find.stop() }
-    fun onReset() { notif.resync() }
+    fun stop() { notif.stop(); calls.stop(); media.stop(); texts.stop(); find.stop(); files.stop() }
+    fun onReset() { notif.resync(); find.stop() }
 
     private var connected = false
 
-    /** On (re)connection: current notifications and media go out once the laptop's features are known. */
+    /**
+     * On (re)connection: current notifications, media and texts that arrived meanwhile go out once the
+     * laptop's features are known. On disconnect the laptop's media notification goes away (its buttons
+     * would only queue controls that play hours later).
+     */
     fun onLinksChanged(isConnected: Boolean) {
         files.onLinksChanged()
-        if (isConnected && !connected) { notif.resync(); media.refresh() }
+        if (isConnected && !connected) { notif.resync(); media.refresh(); texts.onConnected() }
+        if (!isConnected && connected) media.onDisconnected()
         connected = isConnected
     }
 
@@ -50,15 +60,22 @@ class LinkFeatures(private val context: Context, private val session: LinkSessio
         val b = env.b
         when {
             env.t == "notif.action" || env.t == "notif.dismiss" -> notif.handle(env.t, b)
-            env.t == "call.silence" -> calls.silence()
+            env.t == "call.silence" -> if (on(LinkFeature.Calls)) calls.silence()
             env.t == "find.ring" -> if (on(LinkFeature.FindPhone)) find.set(b["on"]?.jsonPrimitive?.content == "true")
             env.t == "find.state" -> find.onLaptopState(b["ringing"]?.jsonPrimitive?.content == "true")
             env.t == "clip.set" -> clip.onSet(b)
+            env.t == "file.get" -> {
+                val id = b["xfer_id"]?.jsonPrimitive?.content; val ref = b["ref"]?.jsonPrimitive?.content
+                // The id names a file in app storage: only the protocol's 128-bit hex goes further.
+                if (!FileChecks.xferId(id)) return
+                if (ref == null || !texts.fileGet(id!!, ref)) files.reject(id!!, "declined")
+            }
             env.t.startsWith("file.") -> files.handle(env.t, b)
             env.t == "media.state" -> media.showLaptop(b)
             env.t == "media.control" -> if (on(LinkFeature.Media)) media.control(b)
             env.t.startsWith("text.") -> texts.handle(env.t, b)
-            else -> {} // status.laptop …: shown in later UI
+            env.t == "status.laptop" -> dev.nullsect0r.edex.link.LaptopStatus.update(b)
+            else -> {}
         }
     }
 

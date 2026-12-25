@@ -27,6 +27,8 @@
     <uses-permission android:name="android.permission.REQUEST_COMPANION_RUN_IN_BACKGROUND" />
     <uses-permission android:name="android.permission.REQUEST_COMPANION_START_FOREGROUND_SERVICES_FROM_BACKGROUND" />
     <uses-permission android:name="android.permission.REQUEST_OBSERVE_COMPANION_DEVICE_PRESENCE" />
+    <!-- Re-register the BLE presence scan and restart the link after a reboot. -->
+    <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
     <!-- Call alerts (ringing state) and find-my-phone through Do Not Disturb. -->
     <uses-permission android:name="android.permission.READ_PHONE_STATE" />
     <uses-permission android:name="android.permission.ACCESS_NOTIFICATION_POLICY" />
@@ -45,6 +47,12 @@
             android:exported="false"
             android:foregroundServiceType="connectedDevice" />
         <receiver android:name="dev.nullsect0r.edex.link.net.BlePresence$Receiver" android:exported="false" />
+        <receiver android:name="dev.nullsect0r.edex.link.LinkBootReceiver" android:exported="false">
+            <intent-filter>
+                <action android:name="android.intent.action.BOOT_COMPLETED" />
+                <action android:name="android.intent.action.MY_PACKAGE_REPLACED" />
+            </intent-filter>
+        </receiver>
         <receiver android:name="dev.nullsect0r.edex.link.features.FindPhone$StopReceiver" android:exported="false" />
         <receiver android:name="dev.nullsect0r.edex.link.LinkWidget" android:exported="false" android:label="@string/link_widget_name">
             <intent-filter>
@@ -54,10 +62,12 @@
             <meta-data android:name="android.appwidget.provider" android:resource="@xml/link_widget" />
         </receiver>
         <receiver android:name="dev.nullsect0r.edex.link.features.MediaBridge$ControlReceiver" android:exported="false" />
+        <receiver android:name="dev.nullsect0r.edex.link.features.FileTransfers$CancelReceiver" android:exported="false" />
         <activity
             android:name="dev.nullsect0r.edex.link.ShareToLaptopActivity"
             android:exported="true"
-            android:label="eDEX Link → laptop"
+            android:label="Send to laptop"
+            android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|keyboard|keyboardHidden|uiMode|density"
             android:excludeFromRecents="true"
             android:noHistory="true"
             android:theme="@android:style/Theme.Translucent.NoTitleBar">
@@ -84,6 +94,22 @@
             android:exported="true"
             android:icon="@android:drawable/ic_menu_send"
             android:label="Clipboard → laptop"
+            android:permission="android.permission.BIND_QUICK_SETTINGS_TILE">
+            <intent-filter>
+                <action android:name="android.service.quicksettings.action.QS_TILE" />
+            </intent-filter>
+        </service>
+        <activity
+            android:name="dev.nullsect0r.edex.link.SendFileActivity"
+            android:exported="false"
+            android:excludeFromRecents="true"
+            android:taskAffinity=""
+            android:theme="@android:style/Theme.Translucent.NoTitleBar" />
+        <service
+            android:name="dev.nullsect0r.edex.link.FileTileService"
+            android:exported="true"
+            android:icon="@android:drawable/ic_menu_upload"
+            android:label="Send to laptop"
             android:permission="android.permission.BIND_QUICK_SETTINGS_TILE">
             <intent-filter>
                 <action android:name="android.service.quicksettings.action.QS_TILE" />

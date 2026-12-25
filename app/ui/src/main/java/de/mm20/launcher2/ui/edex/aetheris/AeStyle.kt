@@ -4,6 +4,8 @@
 package de.mm20.launcher2.ui.edex.aetheris
 
 import androidx.compose.ui.text.withStyle
+import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Typography
 import androidx.compose.material3.darkColorScheme
@@ -107,7 +109,8 @@ fun AeLiveLine(
             withStyle(androidx.compose.ui.text.SpanStyle(color = metaColor)) { append(" (${elapsed} s)") }
         },
         style = TextStyle(fontFamily = Ae.mono, fontSize = 13.sp, lineHeight = 20.sp),
-        modifier = modifier,
+        // Screen readers get a plain sentence, not the spinner glyph and the whimsical word.
+        modifier = modifier.clearAndSetSemantics { contentDescription = "Aetheris is working, $elapsed seconds" },
     )
 }
 

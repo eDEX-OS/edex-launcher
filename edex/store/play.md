@@ -20,27 +20,40 @@ not recruit testers** (PLAN M5). Uploads happen only after Ari says so.
 | `QUERY_ALL_PACKAGES` | Core purpose is a launcher (device home screen) that lists and searches all installed apps. Permitted use: "Launcher". |
 | Location (coarse/fine) | Weather widget and nearby-places search, only when the user enables them; foreground only. |
 | Contacts, calendar | Searched on the device when the user enables those search providers; never uploaded. |
-| `POST_NOTIFICATIONS` | Optional Aetheris notifications (off by default). |
+| `POST_NOTIFICATIONS` | Optional Aetheris notifications (off by default); eDEX Link's persistent connection notification, find-my-phone, file transfers and laptop media controls. |
 | `CALL_PHONE` | Calling a contact from search, only on the user's tap. |
 | Accessibility service | Removed from the Play build (`app/app/src/play/AndroidManifest.xml`); gesture lock/recents need it, so those gestures are unavailable there. |
 | `INTERACT_ACROSS_PROFILES` | Removed from the Play build (enterprise-only permission). |
-| Notification listener | Media widget and badges, user-enabled; with eDEX Link also mirrors notifications to the user's own paired computer. Declared in the app content form. |
-| `FOREGROUND_SERVICE_CONNECTED_DEVICE` | eDEX Link (0.2.0+): keeps the encrypted connection to the user's own paired computer (Wi-Fi, Bluetooth, Tailscale or relay) so notifications, calls, clipboard and files reach it; user-initiated by pairing, persistent notification shown, stops on unpair. |
+| Notification listener | Media widget and badges, user-enabled; with eDEX Link also mirrors notifications to the user's own paired computer. No Play declaration form exists for it. |
+| `FOREGROUND_SERVICE_CONNECTED_DEVICE` | eDEX Link (0.2.0+): keeps the encrypted connection to the user's own paired computer (Wi-Fi, Bluetooth, Tailscale or relay) so notifications, calls, clipboard and files reach it; user-initiated by pairing; while paired it is restored after a reboot and when the paired computer comes into Bluetooth range (CompanionDeviceManager), always with the persistent notification; stops on unpair. |
 | `READ_PHONE_STATE` | eDEX Link call alerts: ringing/idle state shown on the paired computer, user-enabled. |
 | Bluetooth, Nearby Wi-Fi devices, local network | eDEX Link transports to the user's own computer; `neverForLocation`. |
 | Camera | Scanning the eDEX Link pairing QR code. |
-| SMS | GitHub build only (not in the Play build). |
+| SMS, call log, ignore battery optimizations | GitHub build only (not in the Play build; CI fails if they appear there). |
+| `ACCESS_NOTIFICATION_POLICY` | eDEX Link find-my-phone: lets the paired computer ring the phone through Do Not Disturb (Android 14 and older); user-granted special access. No Play form. |
+| Companion device (`REQUEST_COMPANION_*`, `REQUEST_OBSERVE_COMPANION_DEVICE_PRESENCE`) | eDEX Link: the user's computer is associated through the system companion-device dialog; Android wakes the link when it comes into Bluetooth range. No Play form. |
+| `RECEIVE_BOOT_COMPLETED` | Restores the eDEX Link connection after a reboot while paired; WorkManager scheduling. |
+| Storage (`READ/WRITE_EXTERNAL_STORAGE`, `ACCESS_MEDIA_LOCATION`) | File search on Android 12 and older (MediaStore). No READ_MEDIA_IMAGES/VIDEO, so the Photo and Video policy doesn't apply. |
+| `GET_ACCOUNTS` | Nextcloud/ownCloud file search accounts the user adds. |
+| `ACCESS_HIDDEN_PROFILES`, `LOCK_APPS` | Launcher role: showing the private space and locking apps from the home screen. |
 
 ## Data safety
-- **Data collected**: none by the developer. No analytics, no ads, no crash upload (the crash reporter is
-  local and shared only if the user chooses to).
-- **Data shared**: none with the developer. Optional third-party services the user turns on:
-  weather provider (location), Wikipedia/web search (search terms), map tiles (location), and, only after
-  pairing, the user's own Aetheris server (chat messages the user types). Encrypted in transit (HTTPS).
-  eDEX Link sends user-chosen data only to the user's own paired computer, end-to-end encrypted (TLS 1.3,
-  pinned keys); the optional relay forwards ciphertext only. End-to-end encrypted, so not "collected".
-- **Data deletion**: everything is on the device; uninstalling deletes it. Aetheris: unpair in the app and
-  remove the device on the Aetheris website.
+Google counts anything sent off the device as collected, unless it is end-to-end encrypted. Answers:
+
+| Data type | Collected | Shared | Ephemeral | Optional | Purpose |
+|---|---|---|---|---|---|
+| Location: precise and approximate (MET Norway, Bright Sky, OpenWeatherMap, OpenStreetMap place search and tiles) | Yes | Yes | No | Yes | App functionality |
+| App activity: in-app search history (Wikipedia, web lookups, Nextcloud/ownCloud) | Yes | No (user-initiated) | No | Yes | App functionality |
+| Messages: other in-app messages (Aetheris chat to the user's own server; HTTPS, not E2E) | Yes | No (user-initiated) | No | Yes | App functionality |
+| Device or other IDs (Link device-key fingerprint and pair ID kept by the relay until unpair; Aetheris device token) | Yes | No | No | Yes | App functionality, Security |
+| Personal info: user IDs (Nextcloud/ownCloud username, sent to the user's server) | Yes | No | No | Yes | App functionality |
+
+- Not collected because end-to-end encrypted: all eDEX Link content (notifications, replies, clipboard,
+  files, call state, media, battery and device status, phone model at pairing). The relay forwards ciphertext.
+- Crash logs: not collected (local; shared only if the user chooses to). No analytics, no ads.
+- Encrypted in transit: yes.
+- **Data deletion**: yes. Everything else is on the device; uninstalling deletes it. Unpairing eDEX Link removes
+  the relay registration. Aetheris: unpair in the app and remove the device on the Aetheris website.
 
 ## Content rating / target audience
 Utility (no user-generated content shared with others by the app, no ads). Target audience 13+.

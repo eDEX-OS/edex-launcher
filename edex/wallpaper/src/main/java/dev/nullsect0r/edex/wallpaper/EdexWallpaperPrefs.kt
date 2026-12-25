@@ -18,6 +18,7 @@ object EdexWallpaperPrefs {
     const val KEY_ACCENT = "accent"
     const val KEY_PICTURE = "picture"
     const val KEY_VIDEO = "video"
+    const val KEY_STILL = "still"
 
     fun prefs(context: Context): SharedPreferences =
         context.applicationContext.getSharedPreferences(FILE, Context.MODE_PRIVATE)
@@ -78,6 +79,12 @@ object EdexWallpaperPrefs {
         val p = prefs(context)
         if (p.getInt(KEY_BG, 0) == background && p.getInt(KEY_ACCENT, 0) == accent) return
         p.edit().putInt(KEY_BG, background).putInt(KEY_ACCENT, accent).apply()
+    }
+
+    /** Set by the launcher for looks without animation (Minimal): the background draws a still frame. */
+    fun setStill(context: Context, still: Boolean) {
+        val p = prefs(context)
+        if (p.getBoolean(KEY_STILL, false) != still) p.edit().putBoolean(KEY_STILL, still).apply()
     }
 
     fun component(context: Context) = ComponentName(context, EdexWallpaperService::class.java)
