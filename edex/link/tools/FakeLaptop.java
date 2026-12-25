@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 // Test tool, not shipped. Make laptop.p12 with keytool (EC secp256r1, alias laptop, storepass changeit), then:
-//   java [-Ddrop=20000] [-Dport=47820] [-Drelay=wss://…] [-Dbt=AA:BB:…] [-Dpsm=N] FakeLaptop.java   (prints the pairing URI; the emulator reaches it at 10.0.2.2)
+//   java [-Ddrop=20000] [-Dport=47820] [-Drelay=wss://…] [-Dbt=AA:BB:…|auto] [-Dpsm=N] FakeLaptop.java   (prints the pairing URI; the emulator reaches it at 10.0.2.2)
 //   -Dbt/-Dpsm: the Bluetooth side (tools/bt_fake_laptop.py tunnels BT links to this port): `bt=` in the URI and
 //   link.candidates. The pair id is written to ./pair_id on pairing and deleted on unpair (bt_fake_laptop.py
 //   advertises only while it exists). Like edex-linkd, lan stays the active link while it is up; bt is standby.
@@ -35,6 +35,10 @@ public class FakeLaptop {
     static volatile OutputStream activeOut;
     static volatile Socket activeSock;
     static volatile String activeKind;
+    /** -Dbt=auto: the address/PSM bt_fake_laptop.py wrote to ./bt_addr and ./bt_psm. */
+    static String btAddr() { String v = System.getProperty("bt"); return "auto".equals(v) ? readTrim("bt_addr") : v; }
+    static int btPsm() { if ("auto".equals(System.getProperty("bt"))) try { return Integer.parseInt(readTrim("bt_psm")); } catch (Exception e) { return 0; } return Integer.getInteger("psm", 0); }
+    static String readTrim(String f) { try { return new String(java.nio.file.Files.readAllBytes(new File(f).toPath())).trim(); } catch (IOException e) { return null; } }
     /** Authenticated links by kind (after hello): {out, socket}. lan is preferred as the active link. */
     static final Map<String, Object[]> links = new LinkedHashMap<>();
     static synchronized void useLink(String kind) throws IOException {
@@ -73,7 +77,7 @@ public class FakeLaptop {
         p.setApplicationProtocols(new String[]{"edexlink/1"}); ss.setSSLParameters(p);
         String uri = "edexlink://pair?v=1&id=" + DEVICE_ID + "&n=Fake%20laptop&fp=" + laptopFp + "&c=" + CODE + "&p=" + PORT + "&h=10.0.2.2"
             + (System.getProperty("relay") != null ? "&r=" + URLEncoder.encode(System.getProperty("relay"), "UTF-8") : "")
-            + (System.getProperty("bt") != null ? "&bt=" + URLEncoder.encode(System.getProperty("bt"), "UTF-8") : "");
+            + (btAddr() != null ? "&bt=" + URLEncoder.encode(btAddr(), "UTF-8") : "");
         System.out.println("URI " + uri); System.out.flush();
         new Thread(FakeLaptop::commands).start();
         while (true) { Socket s = ss.accept(); new Thread(() -> handle((SSLSocket) s)).start(); }
@@ -222,7 +226,7 @@ public class FakeLaptop {
                         send(out, "{\"t\":\"hello\",\"b\":{\"proto\":1,\"min_proto\":1,\"device_id\":\"" + DEVICE_ID + "\",\"name\":\"Fake laptop\",\"kind\":\"laptop\",\"app\":\"fake 1\",\"link\":\"" + field(json, "link") + "\",\"session\":\"" + session + "\",\"last_rx\":" + lastRx + ",\"features\":[\"status\",\"notif\",\"clip\",\"files\",\"find\",\"media\",\"calls\",\"texts\"]}}");
                         if (!session.equals(field(json, "session"))) System.out.println("SESSION MISMATCH (phone " + field(json, "session") + ")");
                         send(out, "{\"t\":\"link.candidates\",\"b\":{\"lan\":[{\"host\":\"10.0.2.2\",\"port\":" + PORT + "}]"
-                            + (System.getProperty("bt") != null ? ",\"bt\":{\"addr\":\"" + System.getProperty("bt") + "\",\"rfcomm_uuid\":\"8f3c0f5e-4c1a-4f2b-9d0e-6e1d2a7b3c10\",\"psm\":" + Integer.getInteger("psm", 0) + "}" : "") + "}}");
+                            + (btAddr() != null ? ",\"bt\":{\"addr\":\"" + btAddr() + "\",\"rfcomm_uuid\":\"8f3c0f5e-4c1a-4f2b-9d0e-6e1d2a7b3c10\",\"psm\":" + btPsm() + "}" : "") + "}}");
                         myKind = field(json, "link");
                         synchronized (FakeLaptop.class) {
                             Object[] old = links.put(myKind, new Object[]{out, s});

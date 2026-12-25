@@ -16,7 +16,7 @@ Setup (once): python3 -m venv /tmp/bumble-venv && /tmp/bumble-venv/bin/pip insta
 Run (in FakeLaptop's directory, emulator already running so netsimd is up):
   /tmp/bumble-venv/bin/python -I bt_fake_laptop.py --tcp-port 47830 [--address F0:ED:EA:00:00:01]
       [--pair-id-file pair_id] [--no-rfcomm] [--no-l2cap] [--no-advert] [--keystore bt-keys.json]
-then start FakeLaptop with -Dbt=<the printed ADDR> -Dpsm=<the printed PSM>. FakeLaptop writes the pair id to
+then start FakeLaptop with -Dbt=auto (reads ./bt_addr and ./bt_psm written here; or -Dbt=<ADDR> -Dpsm=<PSM>). FakeLaptop writes the pair id to
 ./pair_id on pairing and deletes it on unpair; this tool advertises only while that file exists and forgets
 its bonds when it goes (edex-linkd's bt::forget).
 Commands, one per line, appended to ./btcmd: adv on|off | rfcomm on|off | l2cap on|off | forget | drop
@@ -35,7 +35,7 @@ import time
 from bumble import core, gatt, l2cap, rfcomm
 from bumble.core import AdvertisingData, PhysicalTransport
 from bumble.device import Device, DeviceConfiguration
-from bumble.hci import Address
+from bumble.hci import Address, OwnAddressType
 from bumble.keys import JsonKeyStore
 from bumble.pairing import PairingConfig, PairingDelegate
 from bumble.transport import open_transport
@@ -179,7 +179,8 @@ class FakeLaptopBt:
                     self.device.scan_response_data = bytes(AdvertisingData([
                         (AdvertisingData.COMPLETE_LOCAL_NAME, self.args.name.encode()),
                     ]))
-                    await self.device.start_advertising(auto_restart=True)
+                    # Public address, like BlueZ without privacy: the phone's L2CAP fallback dials GATT on the same address.
+                    await self.device.start_advertising(own_address_type=OwnAddressType.PUBLIC, auto_restart=True)
                     log(f"ADV epoch {int(time.time()) // EPOCH_S} id {want.hex()}")
                 else:
                     log("ADV off")
@@ -263,7 +264,11 @@ class FakeLaptopBt:
             await device.power_on()
             await device.set_discoverable(True)
             await device.set_connectable(True)
-            log(f"ADDR {device.public_address}")
+            addr = str(device.public_address).split("/")[0]
+            # netsim hands out the controller address (it changes between runs): FakeLaptop -Dbt=auto reads these.
+            open("bt_addr", "w").write(addr)
+            open("bt_psm", "w").write(str(self.psm))
+            log(f"ADDR {addr}")
             log(f"PSM {self.psm}")
             log(f"RFCOMM channel {ch} uuid {RFCOMM_UUID}; tunnelling to 127.0.0.1:{self.args.tcp_port}")
             await asyncio.gather(self.advert_loop(), self.command_loop())
