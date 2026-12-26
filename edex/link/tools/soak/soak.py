@@ -178,7 +178,7 @@ def laptop_traffic():
         fl_cmd(f"laptop {rnd.randint(20, 100)} {rnd.choice(['true', 'false'])}")
 
 
-APPS = ["com.android.settings", "com.google.android.contacts", "com.android.deskclock", "com.google.android.dialer",
+APPS = ["com.android.settings", "com.google.android.contacts", "com.google.android.deskclock", "com.google.android.dialer",
         "com.android.chrome", "com.google.android.calendar"]
 
 
