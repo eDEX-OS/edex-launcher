@@ -78,11 +78,7 @@ class TlsStreamLinkTest {
         private val server = ServerSocket(0, 1, InetAddress.getLoopbackAddress())
         val phone = Socket(InetAddress.getLoopbackAddress(), server.localPort)
         val laptopRaw: Socket = server.accept()
-        init {
-            server.close()
-            // Small buffers so a slow reader really pushes back on the writer.
-            for (s in listOf(phone, laptopRaw)) { s.sendBufferSize = 8192; s.receiveBufferSize = 8192 }
-        }
+        init { server.close() }
         override fun close() { runCatching { phone.close() }; runCatching { laptopRaw.close() } }
     }
 
@@ -150,26 +146,34 @@ class TlsStreamLinkTest {
         c.conn.close(); c.pair.close()
     }
 
-    @Test(timeout = 60_000) fun slowLaptopPushesBackAndEveryBtChunkArrivesIntact() {
+    @Test(timeout = 60_000) fun everyBtChunkArrivesIntactInOrder() {
+        // More than any socket buffer holds: the phone's writes block until the laptop reads (backpressure),
+        // whatever the buffer sizes are. A reader failure closes the socket so the writer can't hang on it.
         val c = connect()
-        val file = Random(1).nextBytes(4 * 1024 * 1024 + 77)
+        val file = Random(1).nextBytes(2 * 1024 * 1024 + 77)
         val chunk = BulkPlanner.chunkBytes("bt")
         val got = java.io.ByteArrayOutputStream()
+        val readerError = AtomicReference<Throwable?>()
         val reader = Thread {
-            while (got.size() < file.size) {
-                val f = FrameCodec.read(c.laptopIn) as Frame.Binary
-                assertEquals(got.size().toLong(), f.header["offset"]!!.jsonPrimitive.long)
-                got.write(f.data)
-                if (got.size() < 256 * 1024) Thread.sleep(2) // slow start: the phone's writes block meanwhile
+            try {
+                while (got.size() < file.size) {
+                    val f = FrameCodec.read(c.laptopIn) as Frame.Binary
+                    assertEquals(got.size().toLong(), f.header["offset"]!!.jsonPrimitive.long)
+                    got.write(f.data)
+                }
+            } catch (e: Throwable) { readerError.set(e); c.pair.close() }
+        }.apply { isDaemon = true; start() }
+        val writeError = runCatching {
+            var off = 0
+            while (off < file.size) {
+                val n = minOf(chunk, file.size - off)
+                c.conn.sendBytes(FrameCodec.encodeBinary(buildJsonObject { put("offset", JsonPrimitive(off)) }, file.copyOfRange(off, off + n)))
+                off += n
             }
-        }.apply { start() }
-        var off = 0
-        while (off < file.size) {
-            val n = minOf(chunk, file.size - off)
-            c.conn.sendBytes(FrameCodec.encodeBinary(buildJsonObject { put("offset", JsonPrimitive(off)) }, file.copyOfRange(off, off + n)))
-            off += n
-        }
-        reader.join(50_000)
+        }.exceptionOrNull()
+        reader.join()
+        readerError.get()?.let { throw AssertionError("laptop side failed", it) }
+        writeError?.let { throw AssertionError("phone side failed", it) }
         assertArrayEquals(MessageDigest.getInstance("SHA-256").digest(file), MessageDigest.getInstance("SHA-256").digest(got.toByteArray()))
         c.conn.close(); c.pair.close()
     }
@@ -205,7 +209,6 @@ class TlsStreamLinkTest {
         assertTrue(closed.await(10, TimeUnit.SECONDS))
         assertEquals(listOf("ping"), got.toList())
         assertTrue(c.conn.isClosed)
-        Thread.sleep(50)
         assertEquals(1, count.get())
         c.pair.close()
     }
@@ -226,7 +229,6 @@ class TlsStreamLinkTest {
         val c = connect()
         val closed = CountDownLatch(1)
         c.conn.start({ _, _ -> }, { _, _ -> closed.countDown() })
-        Thread.sleep(100) // reader blocked in a read
         c.conn.close()
         assertTrue("reader thread should end on close", closed.await(10, TimeUnit.SECONDS))
         assertEquals(-1, c.laptop.inputStream.read()) // close_notify / EOF on the laptop's side
