@@ -34,7 +34,7 @@ android {
         minSdk = libs.versions.minSdk.get().toInt()
         targetSdk = libs.versions.targetSdk.get().toInt()
         versionCode = System.getenv("VERSION_CODE_OVERRIDE")?.toIntOrNull() ?: 100 // eDEX: X*10000+Y*100+Z
-        versionName = "0.3.0-edex"
+        versionName = "0.3.1-edex"
         signingConfig = signingConfigs.getByName("debug")
     }
 
