@@ -23,6 +23,8 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.windowInsetsPadding
+import androidx.compose.foundation.layout.systemBars
 import androidx.compose.foundation.text.BasicText
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -91,7 +93,11 @@ class EdexDesktopActivity : AppCompatActivity() {
 
 @Composable
 private fun Desktop(wm: DeskWindowManager, displayId: Int, fallback: Boolean) {
-    Column(Modifier.fillMaxSize().background(DeskStyle.bg)) {
+    // System bars on this display (a navigation bar, or the system desktop taskbar on Pixel) are kept clear.
+    Column(
+        Modifier.fillMaxSize().background(DeskStyle.bg)
+            .windowInsetsPadding(androidx.compose.foundation.layout.WindowInsets.systemBars)
+    ) {
         TopBar(displayId, fallback)
         BoxWithConstraints(Modifier.fillMaxWidth().weight(1f)) {
             wm.areaW = maxWidth.value
