@@ -29,6 +29,7 @@ object DesktopDisplayWatcher : DisplayManager.DisplayListener {
             val dm = app.getSystemService(DisplayManager::class.java)
             dm.registerDisplayListener(this, handler)
             appContext = app
+            Log.i(TAG, "display watcher registered")
             // A monitor that was already connected when the launcher (re)started: same check as for a new one.
             for (d in dm.displays) if (isExternal(d)) onDisplayAdded(d.displayId)
         }.onFailure { Log.w(TAG, "display listener not registered", it) }
@@ -63,12 +64,13 @@ object DesktopDisplayWatcher : DisplayManager.DisplayListener {
 
     override fun onDisplayAdded(displayId: Int) {
         val ctx = appContext ?: return
+        Log.i(TAG, "display $displayId added")
         handler.postDelayed({ maybeOpen(ctx, displayId) }, GRACE_MS)
     }
 
     private fun maybeOpen(ctx: Context, displayId: Int) {
         val d = ctx.getSystemService(DisplayManager::class.java).getDisplay(displayId)
-        if (!isExternal(d)) return
+        if (!isExternal(d)) { Log.i(TAG, "display $displayId is not an external monitor: ${d?.name} flags=${d?.flags}"); return }
         if (!DesktopPrefs.isEnabled(ctx) || !DesktopPrefs.isFallbackAutoOpen(ctx)) return
         if (displayId in desktopsOn) {
             Log.i(TAG, "display $displayId already has the eDEX desktop (SECONDARY_HOME took effect)")
