@@ -73,9 +73,9 @@ data class RunCommandResult(
             )
         }
 
+        @Suppress("DEPRECATION")
         fun fromBundle(bundle: Bundle?): RunCommandResult =
-            if (bundle == null) RunCommandResult(err = 1, errmsg = "Termux sent no result")
-            @Suppress("DEPRECATION") else parse { bundle.get(it) }
+            if (bundle == null) RunCommandResult(err = 1, errmsg = "Termux sent no result") else parse { bundle.get(it) }
 
         fun failure(message: String) = RunCommandResult(err = 1, errmsg = message)
     }
