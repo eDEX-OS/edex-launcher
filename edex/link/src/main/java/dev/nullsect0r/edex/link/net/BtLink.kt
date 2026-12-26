@@ -34,6 +34,13 @@ import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 
 object BtLink {
+    /** Page/LE connect plus SDP: long enough for a slow controller, short enough not to hang a dial. */
+    const val CONNECT_TIMEOUT_MS = 20_000L
+    /** TLS handshake over the Bluetooth socket. */
+    const val TLS_TIMEOUT_MS = 15_000L
+    /** The laptop's hello once TLS is up (LinkManager guards session.attach with it). */
+    const val HELLO_TIMEOUT_MS = 15_000L
+
     fun adapter(context: Context): BluetoothAdapter? = context.getSystemService(BluetoothManager::class.java)?.adapter
 
     fun permitted(context: Context): Boolean = Build.VERSION.SDK_INT < 31 ||
@@ -59,17 +66,20 @@ object BtLink {
         runCatching { a.cancelDiscovery() }
         val device = device(context, address) ?: error("bad Bluetooth address")
         val socket: BluetoothSocket = try {
-            device.createInsecureRfcommSocketToServiceRecord(UUID.fromString(Link.RFCOMM_UUID)).also { it.connect() }
+            device.createInsecureRfcommSocketToServiceRecord(UUID.fromString(Link.RFCOMM_UUID)).also { s ->
+                try { Watchdog.guard(CONNECT_TIMEOUT_MS, "RFCOMM connect", { s.close() }) { s.connect() } }
+                catch (x: Exception) { runCatching { s.close() }; throw x }
+            }
         } catch (e: Exception) {
             if (Build.VERSION.SDK_INT < 29) throw e
             Log.d("EdexLink", "RFCOMM failed (${e.message}); trying L2CAP")
             connectL2cap(psmHint, readPsm = { readPsm(context, device).also { if (it > 0) onPsm(it) } }, connect = { psm ->
-                device.createInsecureL2capChannel(psm).also { s -> try { s.connect() } catch (x: Exception) { runCatching { s.close() }; throw x } }
+                device.createInsecureL2capChannel(psm).also { s -> try { Watchdog.guard(CONNECT_TIMEOUT_MS, "L2CAP connect", { s.close() }) { s.connect() } } catch (x: Exception) { runCatching { s.close() }; throw x } }
             }) ?: throw e
         }
         return try {
             val es = EngineStream(tls.engine(), socket.inputStream, socket.outputStream)
-            es.handshake()
+            Watchdog.guard(TLS_TIMEOUT_MS, "TLS over Bluetooth", { runCatching { socket.close() } }) { es.handshake() }
             LinkConnection("bt", es.input, es.output, Closeable { es.close(); runCatching { socket.close() } })
         } catch (e: Exception) { runCatching { socket.close() }; throw e }
     }

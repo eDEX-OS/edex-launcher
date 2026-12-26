@@ -400,13 +400,10 @@ class LinkManager(
             val nowMs = System.currentTimeMillis()
             BlePresence.rearmIfStale(context, nowMs)
             val present = BlePresence.present(nowMs)
-            if ("bt" !in off && bt != null && !session.has("bt") && BtLink.available(context) &&
+            if ("bt" !in off && bt != null && !session.has("bt") && btJob?.isActive != true && BtLink.available(context) &&
                 DialPolicy.dialBt(present, BlePresence.scanning, session.has("lan"), lastBlindBtMs, nowMs)) {
                 if (!present) lastBlindBtMs = nowMs
-                _state.value = LinkState.Connecting("bt")
-                val ok = runCatching { session.attach(BtLink.dial(context, tls, bt.first, bt.second, onPsm = { if (it != bt.second) store.setBtPsm(it) })); true }
-                    .onFailure { Log.d("EdexLink", "bt: ${it.message}") }.getOrDefault(false)
-                added = added || ok
+                dialBt(tls, bt)
             } else if (DialPolicy.dropBtStandby(session.has("bt"), session.openLinks().any { it != "bt" }, present, BlePresence.presence.everSeen)) {
                 session.closeLink("bt") // the laptop left range (MATCH_LOST / companion gone): drop the standby
             }
@@ -447,6 +444,26 @@ class LinkManager(
             }
             val retryIn = noLinkRetryAt.takeIf { it > 0 }?.let { (it - System.currentTimeMillis()).coerceAtLeast(100) }
             withTimeoutOrNull(if (retryIn != null) minOf(wait, retryIn) else wait) { wake.receive() }?.let { backoff = 1000L }
+        }
+    }
+
+    /** The Bluetooth dial in flight (at most one), off the loop so LAN/tailnet/relay keep dialling meanwhile. */
+    @Volatile private var btJob: Job? = null
+
+    /**
+     * Dials Bluetooth in its own job: RFCOMM/L2CAP connect, the GATT read and TLS are bounded in BtLink, the
+     * laptop's hello here. A link that comes up wakes the loop through onLinksChanged; a failure doesn't (the
+     * loop's backoff paces the next try).
+     */
+    private fun dialBt(tls: LinkTls, bt: Pair<String, Int>) {
+        btJob = scope.launch {
+            val ok = runCatching {
+                val conn = BtLink.dial(context, tls, bt.first, bt.second, onPsm = { if (it != bt.second) store.setBtPsm(it) })
+                try { Watchdog.guard(BtLink.HELLO_TIMEOUT_MS, "hello over Bluetooth", { conn.close() }) { session.attach(conn) } }
+                catch (e: Exception) { conn.close(); throw e }
+                true
+            }.onFailure { Log.d("EdexLink", "bt: ${it.message}") }.getOrDefault(false)
+            if (!ok) publish()
         }
     }
 
