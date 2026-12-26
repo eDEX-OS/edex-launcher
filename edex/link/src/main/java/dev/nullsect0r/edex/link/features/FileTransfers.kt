@@ -160,19 +160,19 @@ class FileTransfers(private val context: Context, private val session: LinkSessi
         o.job?.cancel()
         o.job = scope.launch {
             var offset = o.acked
-            var triedP2p = false; var triedRelay = false
+            val p2pAttempts = BulkPlanner.P2pAttempts(); var triedRelay = false
             var lastLink: Any? = null
             RandomAccessFile(o.file, "r").use { raf ->
                 while (isActive && offset < o.size) {
                     val plan = BulkPlanner.plan(
                         remainingBytes = o.size - offset, sizeBytes = o.size, bulkMaxBtBytes = session.bulkMaxBtBytes,
                         links = session.openLinks(), p2pAllowed = allowed(LinkSettings.Transport.WifiDirect),
-                        relayAllowed = allowed(LinkSettings.Transport.Relay), triedP2p = triedP2p, triedRelay = triedRelay,
+                        relayAllowed = allowed(LinkSettings.Transport.Relay), triedP2p = p2pAttempts.tried, triedRelay = triedRelay,
                     )
                     val name = when (plan) {
                         BulkPlanner.Plan.Wait -> { delay(1000); offset = o.acked; lastLink = null; continue }
                         BulkPlanner.Plan.RaiseP2p -> {
-                            triedP2p = true
+                            p2pAttempts.raised()
                             if (!o.quiet) progress(o.id, "Starting Wi-Fi for ${o.name}…", o.acked, o.size)
                             runCatching { session.fastLinkRaiser?.invoke(true, false) }
                             continue
@@ -187,7 +187,7 @@ class FileTransfers(private val context: Context, private val session: LinkSessi
                             if (!o.trickle) { o.trickle = true; notifyTrickle(o) }
                             "bt"
                         }
-                        is BulkPlanner.Plan.Send -> { if (plan.link != "bt") o.trickle = false; plan.link }
+                        is BulkPlanner.Plan.Send -> { if (plan.link != "bt") o.trickle = false; p2pAttempts.sentOn(plan.link); plan.link }
                     }
                     val link = session.link(name) ?: continue
                     // The laptop drops out-of-order chunks: after a link switch resume from its ack.

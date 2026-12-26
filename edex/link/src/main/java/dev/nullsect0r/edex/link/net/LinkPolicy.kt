@@ -84,6 +84,19 @@ object BulkPlanner {
         if (bytesPerS <= 0) Long.MAX_VALUE else (remainingBytes + bytesPerS - 1) / bytesPerS
 
     fun chunkBytes(link: String) = if (link == "bt") 16 * 1024 else 256 * 1024
+
+    /**
+     * One file's Wi-Fi Direct / hotspot attempts. After a raise it counts as tried until a p2p link actually
+     * carried chunks: when that link drops mid-transfer the file may raise again (instead of going to the
+     * relay and Bluetooth for the rest), up to [max] raises so a flaky radio can't loop.
+     */
+    class P2pAttempts(private val max: Int = 3) {
+        var raises = 0; private set
+        private var usedSinceRaise = false
+        val tried get() = raises >= max || (raises > 0 && !usedSinceRaise)
+        fun raised() { raises++; usedSinceRaise = false }
+        fun sentOn(link: String) { if (link == "p2p") usedSinceRaise = true }
+    }
 }
 
 /**
