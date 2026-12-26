@@ -128,7 +128,7 @@ eDEX Link can connect in several ways and picks the best one by itself. You don'
 - **Bluetooth**: when the laptop is nearby but there is no shared Wi-Fi.
 - **Wi-Fi Direct / hotspot**: only for big files. It is set up when needed and closed again
   afterwards. If a Wi-Fi Direct link won't form, the phone opens a short-lived hotspot for the
-  laptop instead. This needs Android 13 on the phone and eDEX-DE 4.14 or later on the laptop.
+  laptop instead. This needs Android 13 on the phone and eDEX-DE 4.16 or later on the laptop.
 - **Tailscale**: when you are away from home and use Tailscale on both devices.
 - **Relay**: when nothing else works, for example on mobile data. It goes through an internet
   server that only passes the encrypted data along.
