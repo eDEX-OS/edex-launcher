@@ -62,3 +62,4 @@ All new code lives in `edex/*` modules. Every touched upstream file is listed he
 | `core/base/.../licenses/OpenSourceLicenses.kt` | IBM Plex, ZXing, ZXing Android Embedded entries | in-app credits for eDEX's fonts and libraries |
 | `fastlane/metadata/android/en-US/{full,short}_description.txt` | eDEX text (from `edex/store/listing.md`, F-Droid build specifics) | F-Droid listing |
 | `app/ui/.../launcher/search/common/grid/GridItem.kt` | item popup card always opaque (was `transparency.elevatedSurface`) | readability: with the semi-transparent scheme the results behind showed through the popup text (looks × palettes check) |
+| `app/ui/build.gradle.kts`, `gradle/libs.versions.toml` | `ui-tooling` → `debugImplementation`; `ui-tooling-preview` for `@Preview` | ui-tooling's exported `PreviewActivity` let any app run our composables in release builds (security review L6) |
