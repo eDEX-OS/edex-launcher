@@ -58,6 +58,14 @@ class StatusTest {
         assertFalse(NotifFilter.mirrored("com.chat", NotifMode.OnlyAllowed, blocked, allowed))
     }
 
+    @Test fun privateNotificationsStayUnlessAllowed() {
+        assertTrue(NotifFilter.privacyAllows(secret = false, otherProfile = false, mirrorPrivate = false))
+        assertFalse(NotifFilter.privacyAllows(secret = true, otherProfile = false, mirrorPrivate = false))
+        assertFalse(NotifFilter.privacyAllows(secret = false, otherProfile = true, mirrorPrivate = false))
+        assertTrue(NotifFilter.privacyAllows(secret = true, otherProfile = false, mirrorPrivate = true))
+        assertTrue(NotifFilter.privacyAllows(secret = false, otherProfile = true, mirrorPrivate = true))
+    }
+
     @Test fun quickActionMatching() {
         assertEquals(LinkQuickAction.entries.toList(), LinkQuickAction.match("laptop"))
         assertEquals(listOf(LinkQuickAction.RingLaptop), LinkQuickAction.match("ring"))

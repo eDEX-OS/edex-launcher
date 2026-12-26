@@ -490,7 +490,7 @@ fun LinkSettingsScreen() {
                     val lacks = missing[f].orEmpty()
                     SwitchPreference(
                         title = f.title,
-                        summary = if (on && lacks.isNotEmpty()) "Needs ${andList(lacks)}. Use Allow below." else f.why,
+                        summary = if (on && lacks.isNotEmpty()) "Needs ${andList(lacks)}. Use Allow access below." else f.why,
                         value = on,
                         onValueChanged = { v ->
                             settings.setEnabled(f, v)
@@ -503,6 +503,12 @@ fun LinkSettingsScreen() {
                         summary = if (settings.notifMode.collectAsState().value == dev.nullsect0r.edex.link.NotifMode.OnlyAllowed)
                             "Only the apps you turn on here show on the laptop" else "Every app's notifications show on the laptop unless you turn the app off here",
                         onClick = { pickApps = true },
+                    )
+                    if (f == LinkFeature.Notifications && on) SwitchPreference(
+                        title = "Include private notifications",
+                        summary = "Also show notifications apps mark as secret, and work-profile notifications, on the laptop",
+                        value = settings.mirrorPrivate.collectAsState().value,
+                        onValueChanged = { settings.setMirrorPrivate(it) },
                     )
                 }
             }
