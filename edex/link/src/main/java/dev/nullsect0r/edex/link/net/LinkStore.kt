@@ -8,6 +8,7 @@ import android.database.sqlite.SQLiteDatabase
 import android.database.sqlite.SQLiteOpenHelper
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
+import dev.nullsect0r.edex.link.proto.Link
 
 data class Peer(
     val fp: String,
@@ -71,6 +72,12 @@ class LinkStore private constructor(private val context: Context) :
     @Synchronized fun setCandidates(json: String) {
         writableDatabase.update("peer", ContentValues().apply { put("candidates", json) }, "id = 1", null)
         _peer.value = loadPeer()
+    }
+
+    /** A PSM read fresh from the laptop's GATT: replaces the stale one in the stored candidates. */
+    @Synchronized fun setBtPsm(psm: Int) {
+        val c = peer.value?.candidates ?: return
+        withBtPsm(c, psm)?.let { setCandidates(it) }
     }
 
     @Synchronized fun setRelayRegistered(v: Boolean) {
@@ -203,4 +210,12 @@ object OutboxPolicy {
         val surplus = remaining.take((remaining.size - liveMax).coerceAtLeast(0)).map { it.seq }
         return (expired + surplus).sorted()
     }
+}
+
+/** [candidatesJson] with `bt.psm` set to [psm]; null when there's no `bt` entry or the JSON is bad. */
+internal fun withBtPsm(candidatesJson: String, psm: Int): String? {
+    val c = runCatching { Link.json.parseToJsonElement(candidatesJson) as? kotlinx.serialization.json.JsonObject }.getOrNull() ?: return null
+    val bt = c["bt"] as? kotlinx.serialization.json.JsonObject ?: return null
+    val nbt = kotlinx.serialization.json.JsonObject(bt + ("psm" to kotlinx.serialization.json.JsonPrimitive(psm)))
+    return kotlinx.serialization.json.JsonObject(c + ("bt" to nbt)).toString()
 }

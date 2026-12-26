@@ -48,9 +48,12 @@ object BtLink {
     private fun device(context: Context, address: String): BluetoothDevice? =
         address.uppercase().takeIf { BluetoothAdapter.checkBluetoothAddress(it) }?.let { adapter(context)?.getRemoteDevice(it) }
 
-    /** Dials RFCOMM, then L2CAP CoC if the laptop published a PSM, and runs pinned TLS over it. */
+    /**
+     * Dials RFCOMM, then L2CAP CoC if the laptop published a PSM, and runs pinned TLS over it. [onPsm] gets a
+     * PSM read fresh from GATT (to refresh the stored candidates).
+     */
     @SuppressLint("MissingPermission")
-    fun dial(context: Context, tls: LinkTls, address: String, psmHint: Int = 0): LinkConnection {
+    fun dial(context: Context, tls: LinkTls, address: String, psmHint: Int = 0, onPsm: (Int) -> Unit = {}): LinkConnection {
         val a = adapter(context) ?: error("no Bluetooth")
         if (!permitted(context)) error("Bluetooth permission missing")
         runCatching { a.cancelDiscovery() }
@@ -58,10 +61,11 @@ object BtLink {
         val socket: BluetoothSocket = try {
             device.createInsecureRfcommSocketToServiceRecord(UUID.fromString(Link.RFCOMM_UUID)).also { it.connect() }
         } catch (e: Exception) {
-            val psm = psmHint.takeIf { it > 0 } ?: readPsm(context, device)
-            if (psm <= 0 || Build.VERSION.SDK_INT < 29) throw e
-            Log.d("EdexLink", "RFCOMM failed (${e.message}); trying L2CAP psm $psm")
-            device.createInsecureL2capChannel(psm).also { it.connect() }
+            if (Build.VERSION.SDK_INT < 29) throw e
+            Log.d("EdexLink", "RFCOMM failed (${e.message}); trying L2CAP")
+            connectL2cap(psmHint, readPsm = { readPsm(context, device).also { if (it > 0) onPsm(it) } }, connect = { psm ->
+                device.createInsecureL2capChannel(psm).also { s -> try { s.connect() } catch (x: Exception) { runCatching { s.close() }; throw x } }
+            }) ?: throw e
         }
         return try {
             val es = EngineStream(tls.engine(), socket.inputStream, socket.outputStream)
@@ -117,4 +121,21 @@ object BtLink {
         // No public API; removeBond is hidden but widely used. Best effort.
         runCatching { d.javaClass.getMethod("removeBond").invoke(d) }
     }
+}
+
+/**
+ * L2CAP CoC with a possibly stale PSM: the laptop's PSM is dynamic (bt.rs binds any LE PSM) and changes when the
+ * daemon restarts, while the stored hint only updates over a live link. Tries [hint] first; on failure reads
+ * the PSM from GATT and retries once with it if it differs. No hint: GATT only. Null when there's no PSM.
+ */
+internal fun <T> connectL2cap(hint: Int, readPsm: () -> Int, connect: (Int) -> T): T? {
+    if (hint > 0) {
+        try { return connect(hint) } catch (e: Exception) {
+            val fresh = readPsm()
+            if (fresh <= 0 || fresh == hint) throw e
+            return connect(fresh)
+        }
+    }
+    val psm = readPsm()
+    return if (psm > 0) connect(psm) else null
 }

@@ -404,7 +404,7 @@ class LinkManager(
                 DialPolicy.dialBt(present, BlePresence.scanning, session.has("lan"), lastBlindBtMs, nowMs)) {
                 if (!present) lastBlindBtMs = nowMs
                 _state.value = LinkState.Connecting("bt")
-                val ok = runCatching { session.attach(BtLink.dial(context, tls, bt.first, bt.second)); true }
+                val ok = runCatching { session.attach(BtLink.dial(context, tls, bt.first, bt.second, onPsm = { if (it != bt.second) store.setBtPsm(it) })); true }
                     .onFailure { Log.d("EdexLink", "bt: ${it.message}") }.getOrDefault(false)
                 added = added || ok
             } else if (DialPolicy.dropBtStandby(session.has("bt"), session.openLinks().any { it != "bt" }, present, BlePresence.presence.everSeen)) {
