@@ -423,6 +423,7 @@ class SettingsActivity : BaseActivity() {
             de.mm20.launcher2.ui.edex.link.LINK_ROUTE -> de.mm20.launcher2.ui.edex.link.LinkSettingsRoute // eDEX Link
             de.mm20.launcher2.ui.edex.linux.LINUX_ROUTE -> de.mm20.launcher2.ui.edex.linux.LinuxSettingsRoute // eDEX Linux apps
             "edex_about" -> AboutSettingsRoute // eDEX: update notification
+            "edex_desktop" -> HomescreenSettingsRoute // eDEX desktop: External displays settings
             ROUTE_CRASH_REPORT if (intent.hasExtra(EXTRA_CRASH_REPORT_PATH)) -> {
                 CrashReportRoute(intent.getStringExtra(EXTRA_CRASH_REPORT_PATH)!!)
             }

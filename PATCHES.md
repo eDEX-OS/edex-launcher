@@ -74,3 +74,4 @@ All new code lives in `edex/*` modules. Every touched upstream file is listed he
 | `settings.gradle.kts`, `app/ui/build.gradle.kts` (linux-bridge) | include/depend on `:edex:linux` | Linux apps via Termux + Termux:X11 (new: `edex/linux/*`, `app/ui/.../edex/linux/*`; permission + `<queries>` in `app/app/src/{default,fdroid}/AndroidManifest.xml` only) |
 | `app/ui/.../settings/SettingsActivity.kt` (linux-bridge) | `LinuxSettingsRoute` entry + `edex_linux` start route | Linux apps settings page |
 | `app/ui/.../settings/integrations/IntegrationsSettingsScreen.kt` (linux-bridge) | Linux apps entry (1 line; hidden in the Play build) | Linux apps |
+| `app/ui/.../settings/SettingsActivity.kt` (desktop) | `edex_desktop` start route → Home screen settings | open the "External displays" settings by intent |
