@@ -108,12 +108,26 @@ class ResumeAcrossLinksTest {
         val (rx, switches) = run(file) { step, open ->
             when (step) {
                 0 -> open["relay"] = Conn("relay")
-                4 -> { open.getValue("relay").alive = false }
-                5 -> open["relay"] = Conn("relay") // new relay epoch, new TLS connection, same name
+                // New relay epoch: a new TLS connection under the same name replaces the old one between two
+                // chunks (what was in flight on the old one is gone with it).
+                4 -> open["relay"] = Conn("relay")
             }
         }
         assertArrayEquals(file, rx.data)
         assertEquals(1, switches)
+    }
+
+    @Test fun aGapWithNoLinkResumesFromTheAckWithoutCountingAsASwitch() {
+        // Dropped, then back a step later: the Wait in between already reset to the ack (lastLink = null).
+        val (rx, switches) = run(file) { step, open ->
+            when (step) {
+                0 -> open["relay"] = Conn("relay")
+                4 -> open.getValue("relay").alive = false
+                5 -> open["relay"] = Conn("relay")
+            }
+        }
+        assertArrayEquals(file, rx.data)
+        assertEquals(0, switches)
     }
 
     @Test fun allLinksGoneWaitsThenResumesFromTheAck() {
