@@ -26,3 +26,6 @@ Code: `app/ui/src/main/java/de/mm20/launcher2/ui/edex/desktop/` (manifest entrie
   -feature -GLDMA,-GLDMA2, -feature -Vulkan: all crash or hang offline. Switched edex-desk to android-35 google_apis
   (SECONDARY_HOME + multi-display logic in RootWindowContainer is the same since Android 10; A16/17 add the desktop
   experience on top).
+- 17:55 edex-desk switched to android-35 google_apis. Host note: Aetheris' lane scheduler caps agent emulators at 1
+  (aetheris-lane-emulator.slice) and SIGSTOPs extra ones until a slot frees, so a booting emulator can sit "offline".
+- Unit tests: `./gradlew :app:ui:testDebugUnitTest --tests '*DeskWindowManagerTest*'` (9 pass).
