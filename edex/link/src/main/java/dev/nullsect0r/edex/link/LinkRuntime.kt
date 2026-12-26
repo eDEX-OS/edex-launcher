@@ -68,6 +68,7 @@ object LinkRuntime {
         m.start()
         f.start()
         status = LinkStatus(app, m.session).also { it.start() }
+        runCatching { LinkCompanion.observeAll(app) }
     }
 
     /**
@@ -131,11 +132,11 @@ object LinkRuntime {
     /** How long an unpair waits for a link to the laptop to deliver pair.revoke. */
     const val UNPAIR_REACH_MS = 10_000L
 
-    /** From the 15-minute worker. False when the link isn't running. */
+    /** From the periodic relay worker. False when the link isn't running. */
     fun requestRelayCheck(trigger: dev.nullsect0r.edex.link.net.RelayPolicy.Trigger): Boolean =
         manager?.let { it.requestRelayCheck(trigger); true } ?: false
 
-    /** From the 15-minute worker: asks for a relay check and waits (bounded) until the loop has run it. */
+    /** From the periodic relay worker: asks for a relay check and waits (bounded) until the loop has run it. */
     suspend fun relayCheckAndWait(trigger: dev.nullsect0r.edex.link.net.RelayPolicy.Trigger, timeoutMs: Long): Boolean {
         val m = manager ?: return false
         m.requestRelayCheck(trigger)
@@ -148,8 +149,9 @@ object LinkRuntime {
         val m = manager
         if (present) {
             if (m != null) m.onCompanionSeen()
-            // Called on the main thread (CompanionDeviceService): the store opens on IO.
-            else { val app = context.applicationContext; scope.launch { LinkService.startIfPaired(app) } }
-        } else m?.onCompanionGone()
+            // Called on the main thread (CompanionDeviceService): the store opens on IO. The manager about to
+            // start reads the same presence state.
+            else { dev.nullsect0r.edex.link.net.BlePresence.markSeen(); val app = context.applicationContext; scope.launch { LinkService.startIfPaired(app) } }
+        } else m?.onCompanionGone() ?: dev.nullsect0r.edex.link.net.BlePresence.markLost()
     }
 }

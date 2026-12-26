@@ -3,12 +3,12 @@ package de.mm20.launcher2.ui.theme.shapes
 import androidx.compose.foundation.shape.CornerBasedShape
 import androidx.compose.foundation.shape.CornerSize
 import androidx.compose.foundation.shape.CutCornerShape
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Shapes
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.remember
 import androidx.compose.ui.unit.dp
 import de.mm20.launcher2.themes.shapes.CornerStyle
+import de.mm20.launcher2.ui.edex.ClampedRoundedCornerShape
 import de.mm20.launcher2.themes.shapes.Shape as ThemeShape
 import de.mm20.launcher2.themes.shapes.Shapes as ThemeShapes
 
@@ -42,7 +42,8 @@ private fun fromShape(shape: ThemeShape?, baseShape: ThemeShape, factor: Float):
             bottomStart = bottomStart
         )
     } else {
-        RoundedCornerShape(
+        // eDEX: clamps spring overshoot so morphs into 0 px corners can't crash (upstream #2025, #2066)
+        ClampedRoundedCornerShape(
             topStart = topStart,
             topEnd = topEnd,
             bottomEnd = bottomEnd,

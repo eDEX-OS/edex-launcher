@@ -125,7 +125,8 @@ data class PairUri(
                     // Same rule as BluetoothAdapter.checkBluetoothAddress (that's an Android stub in JVM tests);
                     // a bad address is dropped rather than failing the whole pairing link.
                     "bt" -> bt = unpct(value).uppercase().takeIf { BT_ADDRESS.matches(it) }
-                    "r" -> r = unpct(value)
+                    // Only wss:// (else null, so pairing falls back to the built-in relay).
+                    "r" -> r = Link.safeRelay(unpct(value))
                 }
             }
             if (v != "1" || fp.isEmpty() || c.isEmpty() || id.isEmpty()) null

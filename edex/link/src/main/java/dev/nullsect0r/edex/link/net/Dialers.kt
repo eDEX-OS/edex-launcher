@@ -28,17 +28,31 @@ import java.util.concurrent.TimeUnit
 import java.util.concurrent.TimeoutException
 
 object TcpDialer {
+    const val HANDSHAKE_MS = 10_000
+
     /** Connects and runs TLS (pinned). [link] is "lan", "tailnet" or "p2p". */
     /** [network]: bind to this network (LAN dials go straight over Wi-Fi even when a VPN would route them). */
-    fun dial(tls: LinkTls, link: String, host: String, port: Int, timeoutMs: Int = 4000, network: android.net.Network? = null): LinkConnection {
+    /**
+     * [handshakeMs]: the TLS handshake and the laptop's hello must arrive within this (a peer that accepts TCP
+     * but never answers would otherwise block the caller forever); LinkSession.attach clears it after the hello.
+     */
+    fun dial(tls: LinkTls, link: String, host: String, port: Int, timeoutMs: Int = 4000, network: android.net.Network? = null,
+             handshakeMs: Int = HANDSHAKE_MS): LinkConnection =
+        open(link, host, port, timeoutMs, handshakeMs, { s -> network?.let { n -> runCatching { n.bindSocket(s) } } }) {
+            tls.overSocket(it, host, port)
+        }
+
+    /** The socket part of [dial], with the TLS layer as [wrap] (tests wrap without TLS). */
+    internal fun open(link: String, host: String, port: Int, timeoutMs: Int, handshakeMs: Int,
+                      bind: (Socket) -> Unit = {}, wrap: (Socket) -> Socket): LinkConnection {
         val plain = Socket()
         try {
-            network?.let { n -> runCatching { n.bindSocket(plain) } }
+            bind(plain)
             plain.connect(InetSocketAddress(host, port), timeoutMs)
             plain.tcpNoDelay = true
-            plain.soTimeout = 0
-            val s = tls.overSocket(plain, host, port)
-            return LinkConnection(link, s.inputStream, s.outputStream, s)
+            plain.soTimeout = handshakeMs
+            val s = wrap(plain)
+            return LinkConnection(link, s.inputStream, s.outputStream, s, handshakeSocket = plain)
         } catch (e: Exception) {
             runCatching { plain.close() }
             throw e
@@ -55,7 +69,9 @@ class RelayDialer(private val identity: DeviceIdentity) {
     private val http = OkHttpClient.Builder()
         .connectTimeout(10, TimeUnit.SECONDS)
         .readTimeout(0, TimeUnit.SECONDS)
-        .pingInterval(30, TimeUnit.SECONDS)
+        // WebSocket pings at RelayPolicy.WS_PING_S (60 s, under the proxy's 90 s idle cut); RelayPolicy.WS_PING_ENABLED
+        // switches them off later. Only a held relay link lives long enough to ping: register / a look last seconds.
+        .pingInterval(RelayPolicy.wsPingS(), TimeUnit.SECONDS)
         .build()
 
     /**

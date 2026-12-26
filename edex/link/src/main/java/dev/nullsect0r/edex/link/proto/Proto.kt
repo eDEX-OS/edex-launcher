@@ -40,6 +40,17 @@ object Link {
     val PHONE_FEATURES = listOf("status", "notif", "clip", "files", "find", "media", "calls")
 
     val json = Json { ignoreUnknownKeys = true; explicitNulls = false }
+
+    /**
+     * [url] if it's a TLS relay URL (wss:// with a host), else null. A laptop- or QR-supplied ws:// or http://
+     * relay would expose the relay's control traffic (and the phone's signed challenge) to the network.
+     */
+    fun safeRelay(url: String?): String? {
+        val u = url?.trim() ?: return null
+        if (!u.startsWith("wss://", ignoreCase = true)) return null
+        val host = u.substring(6).substringBefore('/').substringBefore('?').substringAfterLast('@')
+        return u.takeIf { host.isNotEmpty() && !host.startsWith(":") && u.none { it.isWhitespace() || it.isISOControl() } }
+    }
 }
 
 /** The session envelope (§5.1). */

@@ -1,0 +1,3 @@
+• eDEX Link: confirm the pairing code on the phone, protocol v1.2, Pair over Bluetooth, "Send to laptop" tile, cancel transfers, sharing asks first, safer defaults and less battery use
+• Aetheris: pairing links always need a tap, private lock screen notifications, TalkBack support
+• Launcher: charging animation no longer burns CPU, "Remove animations" stills the live background, widget and calendar crash fixes, better TalkBack in settings

@@ -24,7 +24,8 @@ You can still change any setting after picking a look. The look then shows as, f
 **Hybrid (custom)**. Settings a look doesn't cover are never touched.
 
 To go back to the look as it was, tap **Reset look**, then **Reset**. If you change your mind, tap
-**Undo reset** within a few seconds.
+**Undo reset**. It shows for about 15 seconds, or longer if you set a longer "Time to take action" in
+Android's accessibility settings.
 
 ### eDEX colour schemes
 
@@ -48,6 +49,21 @@ once it is your wallpaper.
 
 The background moves a little as you swipe around the home screen. It only animates while you can
 see it, so it doesn't use battery in the background.
+
+### Fewer animations
+
+The live background stands still when:
+
+- **Remove animations** is on in Android's accessibility settings, or
+- you use the **Minimal** look.
+
+It then shows a still picture. Videos pause on their first frame, and the background doesn't move as
+you swipe.
+
+## Charging animation
+
+While the phone charges, bubbles rise on the home screen. They only move while the home screen is
+open, and stop once the battery is full. The **Minimal** look has no charging animation.
 
 ## Icons
 

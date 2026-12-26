@@ -22,6 +22,9 @@
             path="edex_aetheris.xml" />
         <exclude
             domain="sharedpref"
+            path="edex_aetheris2.xml" />
+        <exclude
+            domain="sharedpref"
             path="edex_link.xml" />
         <exclude
             domain="sharedpref"
@@ -53,6 +56,9 @@
         <exclude
             domain="sharedpref"
             path="edex_aetheris.xml" />
+        <exclude
+            domain="sharedpref"
+            path="edex_aetheris2.xml" />
         <exclude
             domain="sharedpref"
             path="edex_link.xml" />

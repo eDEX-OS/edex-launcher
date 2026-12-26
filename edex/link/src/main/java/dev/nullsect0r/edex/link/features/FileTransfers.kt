@@ -69,6 +69,20 @@ object FileChecks {
     fun <L> nextOffset(previous: L?, current: L, offset: Long, acked: Long): Long =
         if (previous != null && previous !== current) acked else offset
 
+    /** Free space always left on the phone after a transfer (50 MiB). */
+    const val SPACE_MARGIN = 50L shl 20
+    /** Incoming transfers running at once; more offers are declined (a laptop mustn't fill the disk in parallel). */
+    const val MAX_INCOMING = 4
+    /** Partial incoming files untouched this long are dropped on start (24 h). */
+    const val STALE_PART_MS = 24 * 3600_000L
+
+    /**
+     * Room for an offer of [size] bytes of which [written] are already held, when [usable] bytes are free and
+     * other in-progress incoming transfers still need [reservedByOthers].
+     */
+    fun hasSpace(usable: Long, size: Long, written: Long, reservedByOthers: Long): Boolean =
+        usable - reservedByOthers - (size - written).coerceAtLeast(0) >= SPACE_MARGIN
+
     fun slice(written: Long, size: Long, off: Long, len: Int): Slice = when {
         off < 0 || off + len > size -> Slice.Overflow
         off > written || off + len <= written -> Slice.Skip
@@ -79,7 +93,12 @@ object FileChecks {
 class FileTransfers(private val context: Context, private val session: LinkSession, private val enabled: () -> Boolean) {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO + CoroutineExceptionHandler { _, e -> Log.w("EdexLink", "file transfer", e) })
     private val outDir = File(context.cacheDir, "edexlink-out").apply { mkdirs() }
-    private val inDir = File(context.cacheDir, "edexlink-in").apply { mkdirs() }
+    private val inDir = File(context.cacheDir, "edexlink-in").apply {
+        mkdirs()
+        // Partial files from transfers that never resumed would otherwise stay forever.
+        val cutoff = System.currentTimeMillis() - FileChecks.STALE_PART_MS
+        listFiles()?.filter { it.isFile && it.lastModified() < cutoff }?.forEach { it.delete() }
+    }
 
     private class Outgoing(val id: String, val file: File, val name: String, val mime: String, val size: Long, val sha: String, val quiet: Boolean = false) {
         @Volatile var acked = 0L
@@ -129,15 +148,22 @@ class FileTransfers(private val context: Context, private val session: LinkSessi
         }
         val copy = File(outDir, id)
         val md = MessageDigest.getInstance("SHA-256")
-        val copied = runCatching {
+        // The share is copied into the cache first: never let that fill the disk (the size may be unknown or wrong).
+        var noSpace = !FileChecks.hasSpace(outDir.usableSpace, size.coerceAtLeast(0), 0, 0)
+        val copied = !noSpace && runCatching {
             cr.openInputStream(uri)?.use { input -> copy.outputStream().use { out ->
-                val buf = ByteArray(256 * 1024)
-                while (true) { val n = input.read(buf); if (n < 0) break; md.update(buf, 0, n); out.write(buf, 0, n) }
+                val buf = ByteArray(256 * 1024); var total = 0L
+                while (true) {
+                    val n = input.read(buf); if (n < 0) break
+                    md.update(buf, 0, n); out.write(buf, 0, n); total += n
+                    if (total % (16L shl 20) < n && outDir.usableSpace < FileChecks.SPACE_MARGIN) { noSpace = true; error("disk full") }
+                }
             } } != null
         }.onFailure { Log.w("EdexLink", "share: can't read the shared file", it) }.getOrDefault(false)
         if (!copied) {
             copy.delete(); reserved.remove(id)
-            if (xferId != null) reject(xferId, "declined") else done(id, "Couldn't read $name")
+            if (xferId != null) reject(xferId, if (noSpace) "space" else "declined")
+            else done(id, if (noSpace) "Not enough space on the phone to send $name" else "Couldn't read $name")
             return
         }
         val o = Outgoing(id, copy, name, mimeType ?: cr.getType(uri) ?: "application/octet-stream", copy.length(), Crypto.hex(md.digest()), quiet = !notify)
@@ -160,19 +186,20 @@ class FileTransfers(private val context: Context, private val session: LinkSessi
         o.job?.cancel()
         o.job = scope.launch {
             var offset = o.acked
-            var triedP2p = false; var triedRelay = false
+            val p2pAttempts = BulkPlanner.P2pAttempts(); var triedRelay = false
             var lastLink: Any? = null
             RandomAccessFile(o.file, "r").use { raf ->
                 while (isActive && offset < o.size) {
                     val plan = BulkPlanner.plan(
                         remainingBytes = o.size - offset, sizeBytes = o.size, bulkMaxBtBytes = session.bulkMaxBtBytes,
                         links = session.openLinks(), p2pAllowed = allowed(LinkSettings.Transport.WifiDirect),
-                        relayAllowed = allowed(LinkSettings.Transport.Relay), triedP2p = triedP2p, triedRelay = triedRelay,
+                        relayAllowed = allowed(LinkSettings.Transport.Relay), triedP2p = p2pAttempts.tried, triedRelay = triedRelay,
+                        btBytesPerS = session.btThroughput.bytesPerS(),
                     )
                     val name = when (plan) {
                         BulkPlanner.Plan.Wait -> { delay(1000); offset = o.acked; lastLink = null; continue }
                         BulkPlanner.Plan.RaiseP2p -> {
-                            triedP2p = true
+                            p2pAttempts.raised()
                             if (!o.quiet) progress(o.id, "Starting Wi-Fi for ${o.name}…", o.acked, o.size)
                             runCatching { session.fastLinkRaiser?.invoke(true, false) }
                             continue
@@ -187,7 +214,7 @@ class FileTransfers(private val context: Context, private val session: LinkSessi
                             if (!o.trickle) { o.trickle = true; notifyTrickle(o) }
                             "bt"
                         }
-                        is BulkPlanner.Plan.Send -> { if (plan.link != "bt") o.trickle = false; plan.link }
+                        is BulkPlanner.Plan.Send -> { if (plan.link != "bt") o.trickle = false; p2pAttempts.sentOn(plan.link); plan.link }
                     }
                     val link = session.link(name) ?: continue
                     // The laptop drops out-of-order chunks: after a link switch resume from its ack.
@@ -217,13 +244,21 @@ class FileTransfers(private val context: Context, private val session: LinkSessi
         if (!FileChecks.sha256(sha) || size == null || size < 0) { reject(id, "declined"); return }
         if (!FileChecks.size(size)) { reject(id, "too_big"); return }
         sha!!
-        if (inDir.usableSpace < size + 50L * 1024 * 1024) { reject(id, "space"); return }
-        // One transfer per content: an older offer of the same file would write the same partial file.
-        incoming.values.filter { it.sha == sha }.forEach { old -> incoming.remove(old.id); clear(old.id) }
-        // Resume by content: a partial file for the same sha256 keeps its bytes even under a new xfer_id.
-        val part = File(inDir, "$sha.part").let { if (it.length() > size) { it.delete(); it } else it }
-        val inc = Incoming(id, sanitize(b["name"]?.jsonPrimitive?.content ?: "file"), b["mime"]?.jsonPrimitive?.content ?: "application/octet-stream", size, sha, part)
-        incoming[id] = inc
+        val inc = synchronized(incoming) {
+            // Bytes the other running incoming transfers still need count against the free space, and only a
+            // few run at once, so parallel offers can't add up to more than the disk holds.
+            val others = incoming.values.filter { it.sha != sha }
+            if (others.size >= FileChecks.MAX_INCOMING) { reject(id, "declined"); return }
+            val part = File(inDir, "$sha.part")
+            val held = part.length().takeIf { it <= size } ?: 0L
+            if (!FileChecks.hasSpace(inDir.usableSpace, size, held, others.sumOf { (it.size - it.written).coerceAtLeast(0) })) { reject(id, "space"); return }
+            // One transfer per content: an older offer of the same file would write the same partial file.
+            incoming.values.filter { it.sha == sha }.forEach { old -> incoming.remove(old.id); clear(old.id) }
+            // Resume by content: a partial file for the same sha256 keeps its bytes even under a new xfer_id.
+            if (part.length() > size) part.delete()
+            Incoming(id, sanitize(b["name"]?.jsonPrimitive?.content ?: "file"), b["mime"]?.jsonPrimitive?.content ?: "application/octet-stream", size, sha, part)
+                .also { incoming[id] = it }
+        }
         progress(id, "Receiving ${inc.name}", inc.written, size)
         session.send("file.accept", buildJsonObject { put("xfer_id", JsonPrimitive(id)); put("offset", JsonPrimitive(inc.written)) })
         if (inc.written == size) synchronized(inc) { finish(inc) }
@@ -363,7 +398,7 @@ class FileTransfers(private val context: Context, private val session: LinkSessi
 
     private fun notifyTrickle(o: Outgoing) {
         if (o.quiet) return
-        val mins = (BulkPlanner.etaS(o.size - o.acked, BulkPlanner.BT_BYTES_PER_S) + 59) / 60
+        val mins = (BulkPlanner.etaS(o.size - o.acked, session.btThroughput.bytesPerS()) + 59) / 60
         progress(o.id, "Sending ${o.name} over Bluetooth · about $mins min left", o.acked, o.size)
     }
 
