@@ -51,6 +51,8 @@ class DeskWindow(val id: Int, val app: DeskApp, x: Float, y: Float, w: Float, h:
 /** Window stack; last = topmost/focused. Pure state, no Android: unit-tested. */
 class DeskWindowManager {
     val windows = mutableStateListOf<DeskWindow>()
+    /** Android apps started from this desktop, newest first (no privileged recents API: just what we launched). */
+    val recentApps = mutableStateListOf<DeskAppEntry>()
     private var nextId = 1
     var areaW = 1280f
     var areaH = 720f
@@ -74,6 +76,12 @@ class DeskWindowManager {
     }
 
     fun close(win: DeskWindow) { windows.remove(win) }
+
+    fun noteLaunched(app: DeskAppEntry) {
+        recentApps.removeAll { it.component == app.component && it.user == app.user }
+        recentApps.add(0, app)
+        while (recentApps.size > MAX_RECENT) recentApps.removeAt(recentApps.lastIndex)
+    }
 
     fun minimize(win: DeskWindow) { win.minimized = true }
 
@@ -105,6 +113,7 @@ class DeskWindowManager {
     }
 
     companion object {
+        const val MAX_RECENT = 8
         const val MIN_W = 280f
         const val MIN_H = 180f
         const val GRIP = 96f

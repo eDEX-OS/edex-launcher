@@ -73,7 +73,7 @@ suspend fun loadDeskApps(context: Context): List<DeskAppEntry> = withContext(Dis
 }
 
 @Composable
-fun AppsWindow(displayId: Int) {
+fun AppsWindow(displayId: Int, wm: DeskWindowManager) {
     val context = LocalContext.current
     var apps by remember { mutableStateOf<List<DeskAppEntry>?>(null) }
     var query by remember { mutableStateOf("") }
@@ -124,6 +124,7 @@ fun AppsWindow(displayId: Int) {
                                     context, app.component, app.user, displayId,
                                     DesktopLaunch.nextBounds(dm.widthPixels, dm.heightPixels),
                                 )
+                                if (ok) wm.noteLaunched(app)
                                 status = if (ok) "started ${app.label}" else "system refused ${app.label}"
                             }
                         }

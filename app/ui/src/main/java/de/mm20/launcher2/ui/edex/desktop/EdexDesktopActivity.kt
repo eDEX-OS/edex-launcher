@@ -101,12 +101,12 @@ private fun Desktop(wm: DeskWindowManager, displayId: Int, fallback: Boolean) {
             for (win in wm.windows) {
                 androidx.compose.runtime.key(win.id) {
                     DeskWindowFrame(win, wm, focused = wm.focused === win) {
-                        DeskAppContent(win.app, displayId)
+                        DeskAppContent(win.app, displayId, wm)
                     }
                 }
             }
         }
-        Taskbar(wm)
+        Taskbar(wm, displayId)
     }
 }
 
@@ -131,7 +131,8 @@ private fun TopBar(displayId: Int, fallback: Boolean) {
 }
 
 @Composable
-private fun Taskbar(wm: DeskWindowManager) {
+private fun Taskbar(wm: DeskWindowManager, displayId: Int) {
+    val context = androidx.compose.ui.platform.LocalContext.current
     Row(
         Modifier.fillMaxWidth().height(40.dp).background(DeskStyle.title).padding(horizontal = 6.dp),
         verticalAlignment = Alignment.CenterVertically,
@@ -149,6 +150,20 @@ private fun Taskbar(wm: DeskWindowManager) {
                     active = !win.minimized && wm.focused === win,
                     dim = win.minimized,
                 ) { wm.toggleFromTaskbar(win) }
+            }
+        }
+        if (wm.recentApps.isNotEmpty()) {
+            Spacer(Modifier.width(8.dp))
+            Box(Modifier.width(1.dp).fillMaxHeight().padding(vertical = 8.dp).background(DeskStyle.line))
+            Spacer(Modifier.width(8.dp))
+        }
+        // Android apps started from this desktop: a click brings the app's task forward on this display.
+        for (app in wm.recentApps) {
+            androidx.compose.runtime.key(app.component.flattenToString() + app.user.hashCode()) {
+                AppTaskIcon(app) {
+                    val dm = context.resources.displayMetrics
+                    DesktopLaunch.startApp(context, app.component, app.user, displayId, DesktopLaunch.nextBounds(dm.widthPixels, dm.heightPixels))
+                }
             }
         }
         Spacer(Modifier.weight(1f))
@@ -209,11 +224,24 @@ private fun GridBackdrop() {
 }
 
 @Composable
-private fun DeskAppContent(app: DeskApp, displayId: Int) {
+private fun DeskAppContent(app: DeskApp, displayId: Int, wm: DeskWindowManager) {
     when (app) {
-        DeskApp.Apps -> AppsWindow(displayId)
+        DeskApp.Apps -> AppsWindow(displayId, wm)
         DeskApp.Terminal -> TerminalWindow(displayId)
         DeskApp.Files -> FilesWindow(displayId)
         DeskApp.About -> AboutWindow(displayId)
+    }
+}
+
+@Composable
+private fun AppTaskIcon(app: DeskAppEntry, onClick: () -> Unit) {
+    Box(
+        Modifier.padding(horizontal = 2.dp, vertical = 4.dp).fillMaxHeight()
+            .semantics { contentDescription = app.label }
+            .clickable(onClick = onClick).padding(horizontal = 4.dp),
+        contentAlignment = Alignment.Center,
+    ) {
+        if (app.icon != null) androidx.compose.foundation.Image(app.icon, null, Modifier.padding(2.dp).fillMaxHeight())
+        else BasicText(app.label.take(2), style = DeskStyle.label.copy(color = DeskStyle.text))
     }
 }
