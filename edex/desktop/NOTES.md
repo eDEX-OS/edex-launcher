@@ -79,6 +79,13 @@ Code: `app/ui/src/main/java/de/mm20/launcher2/ui/edex/desktop/` (manifest entrie
   Nexus' secondary launcher and no fallback; on again → ours.
 - Note: after a package replace the external display's home task is gone until HOME is pressed there (or the
   display reconnects); after a force-stop the system restarts our secondary home immediately.
+- 2026-12-25 19:10 (RC check, API 35 emulator): upgrade 0.3.1 -> RC with `adb install -r`, no reboot. The system's
+  theme cache (AttributeCache) still resolved the desktop's theme id 0x7f120122 against the 0.3.1 APK, where it was
+  the translucent Theme.Edex.Sheet: ActivityRecord mOccludesParent=false, home task translucent. Opening an app on
+  the external display (fullscreen, no freeform) and pressing Back left the app composited on top (SurfaceFlinger)
+  while WM had the desktop on top; touches went to the hidden app, HOME didn't recover. Gone after a reboot.
+  Fix: `setTranslucent(false)` in EdexDesktopActivity.onCreate (API 30+); verified under the same stale-cache
+  procedure (0.3.1 running -> reboot -> install -r RC): mOccludesParent=true, Back returns to the desktop.
 
 ## What Ari does on the Pixel (Android 17)
 1. Install the debug APK (separate package `dev.nullsect0r.edexlauncher.debug`, doesn't touch the installed

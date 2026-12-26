@@ -3,6 +3,7 @@
 package de.mm20.launcher2.ui.edex.desktop
 
 import android.content.Intent
+import android.os.Build
 import android.os.Bundle
 import android.util.Log
 import android.view.Display
@@ -66,6 +67,11 @@ class EdexDesktopActivity : AppCompatActivity() {
             finish()
             return
         }
+        // The theme is opaque, but after an in-place update the system can still judge it by the previous APK's
+        // resources (its theme cache keeps the old package until reboot; in 0.3.1 this resource id was a
+        // translucent style). A "translucent" home lets the app it covered keep the screen and the touches after
+        // Back. Say so explicitly instead of relying on the theme lookup.
+        if (Build.VERSION.SDK_INT >= 30) setTranslucent(false)
         DesktopDisplayWatcher.desktopsOn.add(displayId)
         setContent { Desktop(wm, displayId, fallback) }
     }
