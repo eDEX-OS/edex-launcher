@@ -62,4 +62,13 @@ class FileChecksTest {
         assertTrue(FileChecks.hasSpace(usable = m + 10, size = g, written = g - 10, reservedByOthers = 0))
         assertFalse(FileChecks.hasSpace(usable = m - 1, size = 0, written = 0, reservedByOthers = 0))
     }
+
+    @Test fun sendWindowHoldsTheSenderFourMiBAheadOfTheAck() {
+        assertFalse(FileChecks.windowFull(offset = 0, acked = 0))
+        assertFalse(FileChecks.windowFull(offset = FileChecks.SEND_WINDOW - 1, acked = 0))
+        assertTrue(FileChecks.windowFull(offset = FileChecks.SEND_WINDOW, acked = 0))
+        assertFalse(FileChecks.windowFull(offset = FileChecks.SEND_WINDOW + (1L shl 20), acked = (1L shl 20) + 1))
+        // The receiver acknowledges at least every 1 MiB (PROTOCOL §9.6), so the window never stalls a transfer.
+        assertTrue(FileChecks.SEND_WINDOW > (1L shl 20) + 256 * 1024)
+    }
 }

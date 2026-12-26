@@ -69,6 +69,16 @@ object FileChecks {
     fun <L> nextOffset(previous: L?, current: L, offset: Long, acked: Long): Long =
         if (previous != null && previous !== current) acked else offset
 
+    /**
+     * Unacknowledged bytes an outgoing transfer may have in flight (the laptop acknowledges at least every 1 MiB,
+     * §9.6). Without a window the pump fills every buffer on the way (OkHttp, the kernel, the emulator or the
+     * relay), and control frames (pongs, acks, link.p2p.result) sit behind all of it: half a minute on the relay.
+     */
+    const val SEND_WINDOW = 4L shl 20
+
+    /** True when [offset] is a full [window] ahead of what the receiver acknowledged: wait for file.progress. */
+    fun windowFull(offset: Long, acked: Long, window: Long = SEND_WINDOW) = offset - acked >= window
+
     /** Free space always left on the phone after a transfer (50 MiB). */
     const val SPACE_MARGIN = 50L shl 20
     /** Incoming transfers running at once; more offers are declined (a laptop mustn't fill the disk in parallel). */
@@ -220,6 +230,7 @@ class FileTransfers(private val context: Context, private val session: LinkSessi
                     // The laptop drops out-of-order chunks: after a link switch resume from its ack.
                     offset = FileChecks.nextOffset(lastLink, link, offset, o.acked)
                     lastLink = link
+                    if (FileChecks.windowFull(offset, o.acked)) { delay(20); continue } // re-plans: a link switch resumes from the ack
                     val chunk = BulkPlanner.chunkBytes(link.link)
                     val n = minOf(chunk.toLong(), o.size - offset).toInt()
                     val buf = ByteArray(n); raf.seek(offset); raf.readFully(buf)
