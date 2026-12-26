@@ -1,3 +1,0 @@
-- fix themed icon color mapping
-- fix assistant activity not scrollable
-- fix app icons turning into generic default icons

@@ -136,14 +136,26 @@ object TextsJson {
  */
 object SmsGuard {
     /**
-     * A short code (5–6 digit premium/service numbers) or anything else that isn't a full phone number: fewer
-     * than 7 digits, or letters (alphanumeric sender ids can't be texted anyway).
+     * The number the radio will actually dial for [address], or null if the laptop mustn't text it.
+     * Only digits, one leading '+', and the separators space - ( ) . are accepted; everything else is refused,
+     * notably ',' (pause) and ';' (wait), where the GSM encoder cuts the number off ("12345,1234567" would text
+     * the short code 12345), letters (alphanumeric ids, N/P/W dial modifiers), '*' and '#'. At least 7 digits
+     * must remain, so 5–6 digit premium/service short codes are refused. Send the returned value, not [address].
      */
-    fun isShortCode(address: String): Boolean {
+    fun normalize(address: String): String? {
         val a = address.trim()
-        if (a.any { it.isLetter() }) return true
-        return a.count { it.isDigit() } < 7
+        val sb = StringBuilder()
+        for ((i, c) in a.withIndex()) when {
+            c in '0'..'9' -> sb.append(c)
+            c == '+' && i == 0 -> sb.append(c)
+            c == ' ' || c == '-' || c == '(' || c == ')' || c == '.' -> Unit
+            else -> return null
+        }
+        return if (sb.count { it in '0'..'9' } >= 7) sb.toString() else null
     }
+
+    /** True when [normalize] refuses [address] (a short code, or anything that isn't a plain phone number). */
+    fun isShortCode(address: String): Boolean = normalize(address) == null
 
     /** At most [max] sends in any [windowMs]; [tryAcquire] records a send when allowed. */
     class RateLimit(private val max: Int, private val windowMs: Long) {
