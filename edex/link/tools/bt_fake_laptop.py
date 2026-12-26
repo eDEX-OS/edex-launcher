@@ -286,10 +286,16 @@ def main():
     p.add_argument("--no-l2cap", action="store_true")
     p.add_argument("--no-advert", action="store_true")
     args = p.parse_args()
-    try:
-        asyncio.run(FakeLaptopBt(args).run())
-    except KeyboardInterrupt:
-        sys.exit(0)
+    while True:
+        # netsimd restarts whenever an emulator (re)starts and drops every Bumble transport: join again.
+        # The controller address may change; ./bt_addr is rewritten and FakeLaptop -Dbt=auto follows it.
+        try:
+            asyncio.run(FakeLaptopBt(args).run())
+        except KeyboardInterrupt:
+            sys.exit(0)
+        except Exception as e:  # noqa: BLE001
+            log(f"transport lost ({e!r}); rejoining netsim in 3 s")
+        time.sleep(3)
 
 
 if __name__ == "__main__":
