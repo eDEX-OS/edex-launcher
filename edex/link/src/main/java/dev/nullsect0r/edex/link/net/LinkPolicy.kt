@@ -41,7 +41,7 @@ object BulkPlanner {
     const val DEFAULT_BULK_MAX_BT_BYTES = 26_214_400L
     /** Fastest first (§6.4 v1.2). */
     val ORDER = listOf("p2p", "lan", "tailnet", "relay", "bt")
-    /** Realistic RFCOMM throughput, used for the ETA until a real measurement exists. */
+    /** Realistic RFCOMM throughput, used for the ETA until a measurement exists ([ThroughputMeter]). */
     const val BT_BYTES_PER_S = 150_000L
 
     fun fastest(links: Collection<String>): String? = ORDER.firstOrNull { it in links }
@@ -84,6 +84,27 @@ object BulkPlanner {
         if (bytesPerS <= 0) Long.MAX_VALUE else (remainingBytes + bytesPerS - 1) / bytesPerS
 
     fun chunkBytes(link: String) = if (link == "bt") 16 * 1024 else 256 * 1024
+}
+
+/**
+ * Measured send throughput of a link (Bluetooth chunks for the trickle ETA): time spent in blocking writes,
+ * summed into windows of at least [windowMs] (a single write may land in the socket buffer at once), smoothed
+ * over windows. Idle time between writes doesn't count. [bytesPerS] is [default] until the first window.
+ */
+class ThroughputMeter(private val default: Long, private val windowMs: Long = 1000) {
+    private var bytes = 0L
+    private var ms = 0L
+    private var rate = 0L
+
+    @Synchronized fun add(n: Long, durationMs: Long) {
+        bytes += n; ms += durationMs.coerceAtLeast(0)
+        if (ms < windowMs) return
+        val r = bytes * 1000 / ms
+        rate = if (rate == 0L) r else (rate * 3 + r) / 4
+        bytes = 0; ms = 0
+    }
+
+    @Synchronized fun bytesPerS(): Long = if (rate > 0) rate else default
 }
 
 /**

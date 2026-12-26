@@ -168,6 +168,7 @@ class FileTransfers(private val context: Context, private val session: LinkSessi
                         remainingBytes = o.size - offset, sizeBytes = o.size, bulkMaxBtBytes = session.bulkMaxBtBytes,
                         links = session.openLinks(), p2pAllowed = allowed(LinkSettings.Transport.WifiDirect),
                         relayAllowed = allowed(LinkSettings.Transport.Relay), triedP2p = triedP2p, triedRelay = triedRelay,
+                        btBytesPerS = session.btThroughput.bytesPerS(),
                     )
                     val name = when (plan) {
                         BulkPlanner.Plan.Wait -> { delay(1000); offset = o.acked; lastLink = null; continue }
@@ -363,7 +364,7 @@ class FileTransfers(private val context: Context, private val session: LinkSessi
 
     private fun notifyTrickle(o: Outgoing) {
         if (o.quiet) return
-        val mins = (BulkPlanner.etaS(o.size - o.acked, BulkPlanner.BT_BYTES_PER_S) + 59) / 60
+        val mins = (BulkPlanner.etaS(o.size - o.acked, session.btThroughput.bytesPerS()) + 59) / 60
         progress(o.id, "Sending ${o.name} over Bluetooth · about $mins min left", o.acked, o.size)
     }
 

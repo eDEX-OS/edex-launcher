@@ -192,3 +192,21 @@ class AlpnTest {
         LinkTls.requireAlpn(null, sdk = 28) // no ALPN before Android 10 (the link isn't offered there anyway)
     }
 }
+
+class ThroughputMeterTest {
+    @Test fun defaultUntilAFullWindow() {
+        val m = ThroughputMeter(150_000)
+        m.add(16_384, 0) // landed in the socket buffer
+        m.add(16_384, 500)
+        assertEquals(150_000L, m.bytesPerS())
+        m.add(16_384, 500) // 49152 bytes in 1 s
+        assertEquals(49_152L, m.bytesPerS())
+    }
+
+    @Test fun smoothsAcrossWindows() {
+        val m = ThroughputMeter(150_000)
+        m.add(40_000, 1000)
+        m.add(80_000, 1000)
+        assertEquals(50_000L, m.bytesPerS()) // (40000*3 + 80000) / 4
+    }
+}

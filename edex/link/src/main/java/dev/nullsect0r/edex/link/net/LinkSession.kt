@@ -247,9 +247,15 @@ class LinkSession(
     /** Sends a binary chunk frame on [on] (default: the fastest link). */
     fun sendBinary(header: JsonObject, data: ByteArray, on: LinkConnection? = bulkLink()): Boolean {
         val c = on ?: return false
+        val t0 = System.nanoTime()
         return runCatching { c.sendBytes(dev.nullsect0r.edex.link.proto.FrameCodec.encodeBinary(header, data)) }
-            .onFailure { c.close() }.onSuccess { markBulk(c.link) }.isSuccess
+            .onFailure { c.close() }
+            .onSuccess { markBulk(c.link); if (c.link == "bt") btThroughput.add(data.size.toLong(), (System.nanoTime() - t0) / 1_000_000) }
+            .isSuccess
     }
+
+    /** Bluetooth send rate measured on file chunks, for the trickle ETA. */
+    val btThroughput = ThroughputMeter(BulkPlanner.BT_BYTES_PER_S)
 
     fun closeLink(link: String) { links[link]?.close() }
 
