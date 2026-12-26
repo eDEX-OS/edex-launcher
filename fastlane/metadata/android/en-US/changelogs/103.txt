@@ -1,0 +1,2 @@
+• New Settings → Appearance → Icon background: Shape, Translucent (with an opacity slider) or None (icon only)
+• With little or no background, themed icons are drawn in the theme's accent colour so they stay readable

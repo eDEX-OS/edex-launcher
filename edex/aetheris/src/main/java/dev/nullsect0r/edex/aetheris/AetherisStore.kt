@@ -23,31 +23,32 @@ interface AetherisCredentials {
 class AetherisStore private constructor(context: Context) : AetherisCredentials {
     private val prefs: SharedPreferences = open(context)
 
-    private fun encrypted(context: Context) = EncryptedSharedPreferences.create(
-        context, "edex_aetheris",
-        MasterKey.Builder(context).setKeyScheme(MasterKey.KeyScheme.AES256_GCM).build(),
+    private fun encrypted(context: Context, name: String = PREFS, alias: String = KEY_ALIAS) = EncryptedSharedPreferences.create(
+        context, name,
+        MasterKey.Builder(context, alias).setKeyScheme(MasterKey.KeyScheme.AES256_GCM).build(),
         EncryptedSharedPreferences.PrefKeyEncryptionScheme.AES256_SIV,
         EncryptedSharedPreferences.PrefValueEncryptionScheme.AES256_GCM,
     )
 
     /**
      * The encrypted prefs; if they can't be read (restored from another device, keyset damaged), start over
-     * unpaired; if even that fails (the master key itself is broken), drop the master key and try once more;
-     * and if the KeyStore still refuses, keep the pairing in memory only. This runs in the launcher's process:
-     * it must never throw, or the home screen would crash on every start.
+     * unpaired; if even that fails (our master key itself is broken), drop our own master key ([KEY_ALIAS],
+     * never MasterKey's default alias: upstream's Nextcloud/ownCloud logins are encrypted with that one) and try
+     * once more; and if the KeyStore still refuses, keep the pairing in memory only. This runs in the launcher's
+     * process: it must never throw, or the home screen would crash on every start.
      */
     private fun open(context: Context): SharedPreferences = try {
-        encrypted(context)
+        encrypted(context).also { migrate(context, it) }
     } catch (e: Exception) {
         android.util.Log.w("EdexAetheris", "encrypted prefs unreadable: starting unpaired", e)
-        context.deleteSharedPreferences("edex_aetheris")
+        context.deleteSharedPreferences(PREFS)
         try {
             encrypted(context)
         } catch (e2: Exception) {
             runCatching {
-                java.security.KeyStore.getInstance("AndroidKeyStore").apply { load(null) }.deleteEntry(MasterKey.DEFAULT_MASTER_KEY_ALIAS)
+                java.security.KeyStore.getInstance("AndroidKeyStore").apply { load(null) }.deleteEntry(KEY_ALIAS)
             }
-            context.deleteSharedPreferences("edex_aetheris")
+            context.deleteSharedPreferences(PREFS)
             try {
                 encrypted(context)
             } catch (e3: Exception) {
@@ -55,6 +56,30 @@ class AetherisStore private constructor(context: Context) : AetherisCredentials 
                 MemoryPrefs()
             }
         }
+    }
+
+    /**
+     * 0.3.0 and older kept the pairing in [OLD_PREFS] under MasterKey's default (shared) alias. Copy it over once
+     * if it's still readable, then delete the old file; the shared key is left alone either way.
+     */
+    private fun migrate(context: Context, into: SharedPreferences) {
+        if (!java.io.File(context.applicationInfo.dataDir, "shared_prefs/$OLD_PREFS.xml").exists()) return
+        runCatching {
+            val old = encrypted(context, OLD_PREFS, MasterKey.DEFAULT_MASTER_KEY_ALIAS)
+            if (into.all.isEmpty()) {
+                val e = into.edit()
+                for ((k, v) in old.all) when (v) {
+                    is String -> e.putString(k, v)
+                    is Long -> e.putLong(k, v)
+                    is Int -> e.putInt(k, v)
+                    is Float -> e.putFloat(k, v)
+                    is Boolean -> e.putBoolean(k, v)
+                    is Set<*> -> e.putStringSet(k, v.filterIsInstance<String>().toSet())
+                }
+                e.commit()
+            }
+        }.onFailure { android.util.Log.w("EdexAetheris", "old pairing unreadable: not migrated", it) }
+        context.deleteSharedPreferences(OLD_PREFS)
     }
 
     private val _paired = MutableStateFlow(token != null && server != null)
@@ -113,6 +138,10 @@ class AetherisStore private constructor(context: Context) : AetherisCredentials 
     }
 
     companion object {
+        private const val PREFS = "edex_aetheris2"
+        private const val OLD_PREFS = "edex_aetheris"
+        /** Aetheris's own KeyStore alias, so a broken key can be dropped without touching anyone else's data. */
+        private const val KEY_ALIAS = "edex_aetheris_master_key"
         @Volatile private var instance: AetherisStore? = null
         fun get(context: Context): AetherisStore =
             instance ?: synchronized(this) {

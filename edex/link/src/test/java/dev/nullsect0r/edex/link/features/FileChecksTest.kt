@@ -52,4 +52,23 @@ class FileChecksTest {
         assertEquals(500L, FileChecks.nextOffset(lan, lan, offset = 500, acked = 100)) // same link: carry on
         assertEquals(100L, FileChecks.nextOffset(lan, relay, offset = 500, acked = 100)) // switched: resume at ack
     }
+
+    @Test fun spaceCountsOtherTransfers() {
+        val m = FileChecks.SPACE_MARGIN; val g = 1L shl 30
+        assertTrue(FileChecks.hasSpace(usable = g + m, size = g, written = 0, reservedByOthers = 0))
+        // Two parallel 1 GiB offers can't both pass on 1 GiB of free space.
+        assertFalse(FileChecks.hasSpace(usable = g + m, size = g, written = 0, reservedByOthers = g))
+        // Bytes already held (a resume) need no new room.
+        assertTrue(FileChecks.hasSpace(usable = m + 10, size = g, written = g - 10, reservedByOthers = 0))
+        assertFalse(FileChecks.hasSpace(usable = m - 1, size = 0, written = 0, reservedByOthers = 0))
+    }
+
+    @Test fun sendWindowHoldsTheSenderFourMiBAheadOfTheAck() {
+        assertFalse(FileChecks.windowFull(offset = 0, acked = 0))
+        assertFalse(FileChecks.windowFull(offset = FileChecks.SEND_WINDOW - 1, acked = 0))
+        assertTrue(FileChecks.windowFull(offset = FileChecks.SEND_WINDOW, acked = 0))
+        assertFalse(FileChecks.windowFull(offset = FileChecks.SEND_WINDOW + (1L shl 20), acked = (1L shl 20) + 1))
+        // The receiver acknowledges at least every 1 MiB (PROTOCOL §9.6), so the window never stalls a transfer.
+        assertTrue(FileChecks.SEND_WINDOW > (1L shl 20) + 256 * 1024)
+    }
 }

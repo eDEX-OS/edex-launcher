@@ -1,0 +1,1 @@
+• Fixes the eDEX Link notification, which could read "Not paired" while connected

@@ -103,6 +103,9 @@ class AetherisChatActivity : BaseActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         enableEdgeToEdge()
         super.onCreate(savedInstanceState)
+        // A sheet over whatever was open: after an in-place update Android may still resolve the theme by the old
+        // resource id until reboot, so state translucency explicitly (see EdexDesktopActivity).
+        if (android.os.Build.VERSION.SDK_INT >= 30) setTranslucent(true)
         val thread = dev.nullsect0r.edex.aetheris.AetherisLinks.normaliseThread(intent.getStringExtra(EXTRA_THREAD))
         val initial = intent.getStringExtra(dev.nullsect0r.edex.aetheris.AetherisRuntime.EXTRA_QUERY)
         val store = AetherisStore.get(this)

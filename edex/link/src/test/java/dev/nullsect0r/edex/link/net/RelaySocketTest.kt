@@ -76,4 +76,55 @@ class RelaySocketTest {
         while (read < chunk.size) read += s.input.read(buf, read, chunk.size - read)
         assertTrue(s.pushBytes(chunk)) // room again after one message was read
     }
+
+    /** A WebSocket whose outbound queue drains only when the test says so. */
+    private class QueueWs : WebSocket {
+        @Volatile var queued = 0L
+        val sent = java.util.concurrent.atomic.AtomicInteger(0)
+        override fun request() = Request.Builder().url("https://relay.invalid/").build()
+        override fun queueSize() = queued
+        override fun send(text: String) = true
+        override fun send(bytes: ByteString): Boolean { queued += bytes.size; sent.incrementAndGet(); return true }
+        override fun close(code: Int, reason: String?) = true
+        override fun cancel() {}
+    }
+
+    @Test fun writeWaitsWhileOkHttpHoldsTheHighWater() {
+        val q = QueueWs()
+        val sock = RelayDialer.Socketish(q, sendHighWater = 1000, sendStallMs = 5_000)
+        sock.output.write(ByteArray(800)) // empty queue: goes at once
+        assertEquals(1, q.sent.get())
+        val t = Thread { sock.output.write(ByteArray(800)) }.apply { start() }
+        Thread.sleep(150)
+        assertEquals("the second write waits for the backlog", 1, q.sent.get())
+        q.queued = 0 // the relay took it
+        t.join(2_000)
+        assertFalse(t.isAlive)
+        assertEquals(2, q.sent.get())
+    }
+
+    @Test fun aWriteBiggerThanTheHighWaterStillGoesOnAnEmptyQueue() {
+        val q = QueueWs()
+        RelayDialer.Socketish(q, sendHighWater = 1000, sendStallMs = 1_000).output.write(ByteArray(5000))
+        assertEquals(1, q.sent.get())
+    }
+
+    @Test fun aWaitingWriteFailsWhenTheSocketEnds() {
+        val q = QueueWs().apply { queued = 5000 }
+        val sock = RelayDialer.Socketish(q, sendHighWater = 1000, sendStallMs = 10_000)
+        var err: Throwable? = null
+        val t = Thread { err = runCatching { sock.output.write(ByteArray(10)) }.exceptionOrNull() }.apply { start() }
+        Thread.sleep(100)
+        sock.ended()
+        t.join(2_000)
+        assertTrue(err is java.io.IOException)
+        assertEquals(0, q.sent.get())
+    }
+
+    @Test fun aBacklogThatNeverDrainsFailsTheWrite() {
+        val q = QueueWs().apply { queued = 5000 }
+        val sock = RelayDialer.Socketish(q, sendHighWater = 1000, sendStallMs = 200)
+        val err = runCatching { sock.output.write(ByteArray(10)) }.exceptionOrNull()
+        assertEquals("relay stalled", err?.message)
+    }
 }

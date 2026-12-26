@@ -232,11 +232,18 @@ class AetherisClient(private val store: AetherisCredentials) {
     suspend fun stream(since: Long?, onEvent: suspend (SseEvent) -> Unit) =
         sse(url("/api/a/stream"), mapOf("since" to since?.toString()), onEvent)
 
+    /**
+     * The stream's replay since [since], then returns: at the first `: ping` (the server sends what's stored
+     * first, then pings every 15 s) or when the caller's timeout cancels it. For the screen-off catch-up.
+     */
+    suspend fun replay(since: Long, onEvent: suspend (SseEvent) -> Unit) =
+        sse(url("/api/a/stream"), mapOf("since" to since.toString()), onEvent, untilPing = true)
+
     /** The device channel (what Aetheris asks of this device). */
     suspend fun channel(caps: String, onEvent: suspend (SseEvent) -> Unit) =
         sse(url("/api/device/channel"), mapOf("caps" to caps), onEvent)
 
-    private suspend fun sse(u: String, params: Map<String, String?>, onEvent: suspend (SseEvent) -> Unit) {
+    private suspend fun sse(u: String, params: Map<String, String?>, onEvent: suspend (SseEvent) -> Unit, untilPing: Boolean = false) {
         http.prepareGet(u) {
             auth()
             header("Accept", "text/event-stream")
@@ -250,6 +257,7 @@ class AetherisClient(private val store: AetherisCredentials) {
             val parser = SseParser()
             while (true) {
                 val line = ch.readUTF8Line() ?: break
+                if (untilPing && line.startsWith(": ping")) break
                 parser.line(line)?.let { onEvent(it) }
             }
         }

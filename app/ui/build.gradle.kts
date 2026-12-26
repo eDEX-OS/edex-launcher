@@ -78,7 +78,9 @@ dependencies {
     implementation(libs.androidx.compose.foundation)
     implementation(libs.androidx.compose.foundationlayout)
     implementation(libs.androidx.compose.ui)
-    implementation(libs.androidx.compose.uitooling)
+    implementation(libs.androidx.compose.uitoolingpreview)
+    // eDEX: ui-tooling only in debug, so its exported PreviewActivity isn't in release builds.
+    debugImplementation(libs.androidx.compose.uitooling)
     implementation(libs.androidx.compose.material3)
     implementation(libs.androidx.compose.animation)
     implementation(libs.androidx.compose.animationgraphics)
@@ -131,6 +133,8 @@ dependencies {
     implementation(project(":edex:wallpaper"))
     implementation(project(":edex:aetheris"))
     implementation(project(":edex:link"))
+    implementation(project(":edex:linux"))
+    testImplementation(libs.bundles.tests) // eDEX desktop window-manager tests
     implementation(project(":data:applications"))
     implementation(project(":data:appshortcuts"))
     implementation(project(":data:calculator"))

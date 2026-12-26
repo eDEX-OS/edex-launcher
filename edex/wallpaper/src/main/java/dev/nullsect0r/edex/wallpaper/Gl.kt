@@ -24,7 +24,10 @@ class EglCore {
 
     init {
         val v = IntArray(2)
-        check(EGL14.eglInitialize(display, v, 0, v, 1)) { "eglInitialize" }
+        synchronized(EglCore) {
+            check(EGL14.eglInitialize(display, v, 0, v, 1)) { "eglInitialize" }
+            users++
+        }
         val attrs = intArrayOf(
             EGL14.EGL_RED_SIZE, 8, EGL14.EGL_GREEN_SIZE, 8, EGL14.EGL_BLUE_SIZE, 8, EGL14.EGL_ALPHA_SIZE, 0,
             EGL14.EGL_RENDERABLE_TYPE, EGLExt.EGL_OPENGL_ES3_BIT_KHR, EGL14.EGL_SURFACE_TYPE, EGL14.EGL_WINDOW_BIT,
@@ -32,11 +35,13 @@ class EglCore {
         )
         val cfgs = arrayOfNulls<EGLConfig>(1)
         val n = IntArray(1)
-        check(EGL14.eglChooseConfig(display, attrs, 0, cfgs, 0, 1, n, 0) && n[0] > 0) { "eglChooseConfig" }
+        if (!EGL14.eglChooseConfig(display, attrs, 0, cfgs, 0, 1, n, 0) || n[0] == 0) {
+            terminate(); error("eglChooseConfig")
+        }
         config = cfgs[0]!!
         context = EGL14.eglCreateContext(display, config, EGL14.EGL_NO_CONTEXT,
             intArrayOf(EGL14.EGL_CONTEXT_CLIENT_VERSION, 3, EGL14.EGL_NONE), 0)
-        check(context != EGL14.EGL_NO_CONTEXT) { "eglCreateContext" }
+        if (context == EGL14.EGL_NO_CONTEXT) { terminate(); error("eglCreateContext") }
     }
 
     fun createWindowSurface(surface: Any): EGLSurface =
@@ -51,7 +56,21 @@ class EglCore {
     fun release() {
         EGL14.eglMakeCurrent(display, EGL14.EGL_NO_SURFACE, EGL14.EGL_NO_SURFACE, EGL14.EGL_NO_CONTEXT)
         EGL14.eglDestroyContext(display, context)
-        EGL14.eglTerminate(display)
+        terminate()
+    }
+
+    /**
+     * The default EGLDisplay is one per process and shared by every engine (home screen plus the system
+     * preview while the picker is open, all in the launcher's process). eglTerminate would invalidate the
+     * other engine's context and surfaces, so only the last user terminates.
+     */
+    private fun terminate() = synchronized(EglCore) {
+        if (--users == 0) EGL14.eglTerminate(display)
+    }
+
+    private companion object {
+        /** Live EglCore instances (guarded by the companion's monitor). */
+        var users = 0
     }
 }
 

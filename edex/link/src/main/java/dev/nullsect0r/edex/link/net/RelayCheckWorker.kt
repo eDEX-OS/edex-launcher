@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
-// Every 15 minutes (PLAN §3.7): look at the relay when no other link is up, instead of holding its socket.
+// Periodically (RelayPolicy.periodicMinutes, PLAN §3.7): look at the relay when no other link is up, instead of
+// holding its socket. The period follows charging and whether a link is up (LinkManager reschedules on changes).
 package dev.nullsect0r.edex.link.net
 
 import android.content.Context
@@ -28,15 +29,24 @@ class RelayCheckWorker(context: Context, params: WorkerParameters) : CoroutineWo
         /** Register (if needed) + connect + auth + the look itself; bounded well under the job's 10 minutes. */
         private const val CHECK_TIMEOUT_MS = 45_000L
 
-        fun schedule(context: Context) = runCatching {
+        /** The period last enqueued by this process (0: none), so unchanged states don't rewrite the job. */
+        @Volatile private var scheduledMinutes = 0L
+
+        /**
+         * (Re)schedules with [minutes]. UPDATE keeps the job's last run, so a changed period applies from it
+         * rather than restarting the count (a flapping link can't keep postponing the look).
+         */
+        @Synchronized fun schedule(context: Context, minutes: Long) = runCatching {
+            if (minutes == scheduledMinutes) return@runCatching
             WorkManager.getInstance(context).enqueueUniquePeriodicWork(
-                NAME, ExistingPeriodicWorkPolicy.KEEP,
-                PeriodicWorkRequestBuilder<RelayCheckWorker>(RelayPolicy.PERIODIC_MINUTES, TimeUnit.MINUTES)
+                NAME, ExistingPeriodicWorkPolicy.UPDATE,
+                PeriodicWorkRequestBuilder<RelayCheckWorker>(minutes, TimeUnit.MINUTES)
                     .setConstraints(Constraints.Builder().setRequiredNetworkType(NetworkType.CONNECTED).build())
                     .build(),
             )
+            scheduledMinutes = minutes
         }
 
-        fun cancel(context: Context) = runCatching { WorkManager.getInstance(context).cancelUniqueWork(NAME) }
+        @Synchronized fun cancel(context: Context) = runCatching { scheduledMinutes = 0; WorkManager.getInstance(context).cancelUniqueWork(NAME) }
     }
 }

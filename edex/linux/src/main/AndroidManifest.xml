@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- SPDX-License-Identifier: AGPL-3.0-or-later
+     eDEX Linux apps. The Termux RUN_COMMAND permission and the <queries> for Termux / Termux:X11 / the Pixel Linux
+     Terminal are declared by the app's default (GitHub) and fdroid flavour manifests only, not here, so the Play
+     build carries none of them; without them this module reports "not available" (see LinuxApps.supported). -->
+<manifest />

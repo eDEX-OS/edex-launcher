@@ -28,17 +28,31 @@ import java.util.concurrent.TimeUnit
 import java.util.concurrent.TimeoutException
 
 object TcpDialer {
+    const val HANDSHAKE_MS = 10_000
+
     /** Connects and runs TLS (pinned). [link] is "lan", "tailnet" or "p2p". */
     /** [network]: bind to this network (LAN dials go straight over Wi-Fi even when a VPN would route them). */
-    fun dial(tls: LinkTls, link: String, host: String, port: Int, timeoutMs: Int = 4000, network: android.net.Network? = null): LinkConnection {
+    /**
+     * [handshakeMs]: the TLS handshake and the laptop's hello must arrive within this (a peer that accepts TCP
+     * but never answers would otherwise block the caller forever); LinkSession.attach clears it after the hello.
+     */
+    fun dial(tls: LinkTls, link: String, host: String, port: Int, timeoutMs: Int = 4000, network: android.net.Network? = null,
+             handshakeMs: Int = HANDSHAKE_MS): LinkConnection =
+        open(link, host, port, timeoutMs, handshakeMs, { s -> network?.let { n -> runCatching { n.bindSocket(s) } } }) {
+            tls.overSocket(it, host, port)
+        }
+
+    /** The socket part of [dial], with the TLS layer as [wrap] (tests wrap without TLS). */
+    internal fun open(link: String, host: String, port: Int, timeoutMs: Int, handshakeMs: Int,
+                      bind: (Socket) -> Unit = {}, wrap: (Socket) -> Socket): LinkConnection {
         val plain = Socket()
         try {
-            network?.let { n -> runCatching { n.bindSocket(plain) } }
+            bind(plain)
             plain.connect(InetSocketAddress(host, port), timeoutMs)
             plain.tcpNoDelay = true
-            plain.soTimeout = 0
-            val s = tls.overSocket(plain, host, port)
-            return LinkConnection(link, s.inputStream, s.outputStream, s)
+            plain.soTimeout = handshakeMs
+            val s = wrap(plain)
+            return LinkConnection(link, s.inputStream, s.outputStream, s, handshakeSocket = plain)
         } catch (e: Exception) {
             runCatching { plain.close() }
             throw e
@@ -55,7 +69,9 @@ class RelayDialer(private val identity: DeviceIdentity) {
     private val http = OkHttpClient.Builder()
         .connectTimeout(10, TimeUnit.SECONDS)
         .readTimeout(0, TimeUnit.SECONDS)
-        .pingInterval(30, TimeUnit.SECONDS)
+        // WebSocket pings at RelayPolicy.WS_PING_S (60 s, under the proxy's 90 s idle cut); RelayPolicy.WS_PING_ENABLED
+        // switches them off later. Only a held relay link lives long enough to ping: register / a look last seconds.
+        .pingInterval(RelayPolicy.wsPingS(), TimeUnit.SECONDS)
         .build()
 
     /**
@@ -63,13 +79,20 @@ class RelayDialer(private val identity: DeviceIdentity) {
      * launcher's memory): on overflow the socket is dropped. Binary messages before the
      * relay reported the peer present are discarded, nobody reads them yet.
      */
-    internal class Socketish(val ws: WebSocket) : Closeable {
+    internal class Socketish(
+        val ws: WebSocket,
+        /** Outbound bytes OkHttp may hold before a write waits (see [output]). */
+        private val sendHighWater: Long = SEND_HIGH_WATER,
+        private val sendStallMs: Long = SEND_STALL_MS,
+    ) : Closeable {
         val control = LinkedBlockingQueue<JsonObject>(CONTROL_MAX)
         val bytes = LinkedBlockingQueue<ByteArray>(BYTES_MAX_MESSAGES)
         private val queuedBytes = java.util.concurrent.atomic.AtomicLong(0)
         /** Set from the listener, in order with the binary messages (the relay's `peer` message). */
         @Volatile var peerPresent = false
         @Volatile var failed: Throwable? = null
+        /** The socket ended (closed, failed or flooded). */
+        @Volatile var isEnded = false; private set
 
         /** A text message from the relay; false if it overflowed (the socket is then closed). */
         fun pushControl(m: JsonObject): Boolean {
@@ -88,6 +111,7 @@ class RelayDialer(private val identity: DeviceIdentity) {
 
         /** The socket ended: wake both readers (room is made for the end markers). */
         fun ended() {
+            isEnded = true
             if (!bytes.offer(END)) { bytes.clear(); queuedBytes.set(0); bytes.offer(END) }
             val closed = buildJsonObject { put("t", JsonPrimitive("closed")) }
             if (!control.offer(closed)) { control.clear(); control.offer(closed) }
@@ -119,7 +143,19 @@ class RelayDialer(private val identity: DeviceIdentity) {
         }
         val output = object : OutputStream() {
             override fun write(b: Int) = write(byteArrayOf(b.toByte()), 0, 1)
+            /**
+             * Blocks while OkHttp already holds [sendHighWater] bytes, like a TCP socket with a full send buffer.
+             * WebSocket.send never blocks: without this a file pump queues up to OkHttp's 16 MiB limit in a second,
+             * every control frame (pong, ack, link.p2p.result) then waits behind it for a minute on a slow relay,
+             * and the next send over the limit makes OkHttp close the socket (the relay link drops mid-transfer).
+             */
             override fun write(b: ByteArray, off: Int, len: Int) {
+                val deadline = System.nanoTime() + sendStallMs * 1_000_000
+                while (ws.queueSize() > 0 && ws.queueSize() + len > sendHighWater) {
+                    if (isEnded) throw IOException("relay closed")
+                    if (System.nanoTime() > deadline) throw IOException("relay stalled")
+                    Thread.sleep(SEND_POLL_MS)
+                }
                 if (!ws.send(b.toByteString(off, len))) throw IOException("relay closed")
             }
         }
@@ -133,6 +169,11 @@ class RelayDialer(private val identity: DeviceIdentity) {
             /** One relay message carries TLS records (≤ ~16 KiB each); anything near a frame's 1 MiB is abuse. */
             const val BYTES_MAX_MESSAGE = 1_100_000
             const val BYTES_MAX_TOTAL = 8L * 1024 * 1024
+            /** Outbound backlog a write may leave in OkHttp's queue (≈ 2–4 s at relay speeds). */
+            const val SEND_HIGH_WATER = 1L * 1024 * 1024
+            /** A backlog that doesn't drain for this long: the relay is gone (the link is closed, then redialled). */
+            const val SEND_STALL_MS = 30_000L
+            const val SEND_POLL_MS = 10L
         }
     }
 
@@ -150,10 +191,14 @@ class RelayDialer(private val identity: DeviceIdentity) {
                 s.pushBytes(bytes.toByteArray())
             }
             override fun onFailure(webSocket: WebSocket, t: Throwable, response: Response?) {
+                runCatching { Log.d("EdexLink", "relay socket failed: $t") }
                 if (s.failed == null) s.failed = t
                 ready.offer(false); s.ended()
             }
-            override fun onClosed(webSocket: WebSocket, code: Int, reason: String) { s.ended() }
+            override fun onClosed(webSocket: WebSocket, code: Int, reason: String) {
+                runCatching { Log.d("EdexLink", "relay socket closed: $code $reason") }
+                s.ended()
+            }
         })
         s = Socketish(ws)
         if (ready.poll(15, TimeUnit.SECONDS) != true) { s.close(); throw IOException("relay unreachable: ${s.failed?.message}") }
@@ -208,6 +253,7 @@ class RelayDialer(private val identity: DeviceIdentity) {
             while (!conn.isClosed) {
                 val m = control.poll(30, TimeUnit.SECONDS) ?: continue
                 val t = m["t"]?.jsonPrimitive?.content
+                if (t == "error") Log.d("EdexLink", "relay: $m")
                 val left = t == "peer" && (m["present"]?.jsonPrimitive?.content != "true" ||
                     m["epoch"]?.jsonPrimitive?.content?.toLongOrNull() != epoch)
                 if (left || t == "closed" || (t == "error" && m["code"]?.jsonPrimitive?.content != "limit")) {

@@ -69,6 +69,12 @@ class PairUriTest {
         assertEquals("wss://relay.example/v1", u.relay)
     }
 
+    @Test fun nonTlsRelayIsDropped() {
+        for (r in listOf("ws%3A%2F%2Frelay.example%2Fv1", "http%3A%2F%2Frelay.example", "https%3A%2F%2Frelay.example", "wss%3A%2F%2F", "wss%3A%2F%2F%2Fv1", "file%3A%2F%2F%2Fx"))
+            assertNull(r, PairUri.parse("$base&r=$r")!!.relay)
+        assertEquals("WSS://relay.example:443/v1", PairUri.parse("$base&r=WSS%3A%2F%2Frelay.example%3A443%2Fv1")!!.relay)
+    }
+
     @Test fun badBtAddressIsDroppedNotFatal() {
         assertEquals("AA:BB:CC:DD:EE:0F", PairUri.parse("$base&bt=aa%3Abb%3Acc%3Add%3Aee%3A0f")!!.bt)
         assertNull(PairUri.parse("$base&bt=AA%3ABB%3ACC")!!.bt)

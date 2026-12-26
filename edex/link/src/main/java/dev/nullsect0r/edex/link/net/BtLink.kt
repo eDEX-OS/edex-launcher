@@ -1,6 +1,12 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 // Bluetooth link (PROTOCOL §6.2): RFCOMM to the laptop's service UUID, L2CAP CoC (PSM from the GATT
-// characteristic) as the fallback, TLS on top via EngineStream. Also the OS bond made after pairing.
+// characteristic) as the fallback, TLS on top via EngineStream. Also the optional OS bond ("Pair over Bluetooth").
+//
+// The sockets are insecure (no link-layer authentication): link-daemon bt.rs registers the RFCOMM profile with
+// require_authentication/authorization false and listens for L2CAP CoC at the default (low) security level, and
+// TLS pins the laptop's certificate on top. A secure socket to an unbonded laptop started SSP/SMP pairing on
+// every dial: a numeric-comparison dialog on both sides each time, and outright failure on a laptop without a
+// pairing agent. With a bond, the link is still encrypted by the controller.
 package dev.nullsect0r.edex.link.net
 
 import android.Manifest
@@ -28,6 +34,13 @@ import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 
 object BtLink {
+    /** Page/LE connect plus SDP: long enough for a slow controller, short enough not to hang a dial. */
+    const val CONNECT_TIMEOUT_MS = 20_000L
+    /** TLS handshake over the Bluetooth socket. */
+    const val TLS_TIMEOUT_MS = 15_000L
+    /** The laptop's hello once TLS is up (LinkManager guards session.attach with it). */
+    const val HELLO_TIMEOUT_MS = 15_000L
+
     fun adapter(context: Context): BluetoothAdapter? = context.getSystemService(BluetoothManager::class.java)?.adapter
 
     fun permitted(context: Context): Boolean = Build.VERSION.SDK_INT < 31 ||
@@ -42,24 +55,31 @@ object BtLink {
     private fun device(context: Context, address: String): BluetoothDevice? =
         address.uppercase().takeIf { BluetoothAdapter.checkBluetoothAddress(it) }?.let { adapter(context)?.getRemoteDevice(it) }
 
-    /** Dials RFCOMM, then L2CAP CoC if the laptop published a PSM, and runs pinned TLS over it. */
+    /**
+     * Dials RFCOMM, then L2CAP CoC if the laptop published a PSM, and runs pinned TLS over it. [onPsm] gets a
+     * PSM read fresh from GATT (to refresh the stored candidates).
+     */
     @SuppressLint("MissingPermission")
-    fun dial(context: Context, tls: LinkTls, address: String, psmHint: Int = 0): LinkConnection {
+    fun dial(context: Context, tls: LinkTls, address: String, psmHint: Int = 0, onPsm: (Int) -> Unit = {}): LinkConnection {
         val a = adapter(context) ?: error("no Bluetooth")
         if (!permitted(context)) error("Bluetooth permission missing")
         runCatching { a.cancelDiscovery() }
         val device = device(context, address) ?: error("bad Bluetooth address")
         val socket: BluetoothSocket = try {
-            device.createRfcommSocketToServiceRecord(UUID.fromString(Link.RFCOMM_UUID)).also { it.connect() }
+            device.createInsecureRfcommSocketToServiceRecord(UUID.fromString(Link.RFCOMM_UUID)).also { s ->
+                try { Watchdog.guard(CONNECT_TIMEOUT_MS, "RFCOMM connect", { s.close() }) { s.connect() } }
+                catch (x: Exception) { runCatching { s.close() }; throw x }
+            }
         } catch (e: Exception) {
-            val psm = psmHint.takeIf { it > 0 } ?: readPsm(context, device)
-            if (psm <= 0 || Build.VERSION.SDK_INT < 29) throw e
-            Log.d("EdexLink", "RFCOMM failed (${e.message}); trying L2CAP psm $psm")
-            device.createL2capChannel(psm).also { it.connect() }
+            if (Build.VERSION.SDK_INT < 29) throw e
+            Log.d("EdexLink", "RFCOMM failed (${e.message}); trying L2CAP")
+            connectL2cap(psmHint, readPsm = { readPsm(context, device).also { if (it > 0) onPsm(it) } }, connect = { psm ->
+                device.createInsecureL2capChannel(psm).also { s -> try { Watchdog.guard(CONNECT_TIMEOUT_MS, "L2CAP connect", { s.close() }) { s.connect() } } catch (x: Exception) { runCatching { s.close() }; throw x } }
+            }) ?: throw e
         }
         return try {
             val es = EngineStream(tls.engine(), socket.inputStream, socket.outputStream)
-            es.handshake()
+            guardedHandshake(es, TLS_TIMEOUT_MS) { socket.close() }
             LinkConnection("bt", es.input, es.output, Closeable { es.close(); runCatching { socket.close() } })
         } catch (e: Exception) { runCatching { socket.close() }; throw e }
     }
@@ -92,7 +112,7 @@ object BtLink {
         return psm
     }
 
-    /** Starts the OS bond (numeric comparison, also shown in eDEX) if not bonded yet. */
+    /** Starts the OS bond (numeric comparison, also shown in eDEX) if not bonded yet. Optional: dials don't need it. */
     @SuppressLint("MissingPermission")
     fun bond(context: Context, address: String): Boolean {
         val d = device(context, address) ?: return false
@@ -112,3 +132,24 @@ object BtLink {
         runCatching { d.javaClass.getMethod("removeBond").invoke(d) }
     }
 }
+
+/**
+ * L2CAP CoC with a possibly stale PSM: the laptop's PSM is dynamic (bt.rs binds any LE PSM) and changes when the
+ * daemon restarts, while the stored hint only updates over a live link. Tries [hint] first; on failure reads
+ * the PSM from GATT and retries once with it if it differs. No hint: GATT only. Null when there's no PSM.
+ */
+internal fun <T> connectL2cap(hint: Int, readPsm: () -> Int, connect: (Int) -> T): T? {
+    if (hint > 0) {
+        try { return connect(hint) } catch (e: Exception) {
+            val fresh = readPsm()
+            if (fresh <= 0 || fresh == hint) throw e
+            return connect(fresh)
+        }
+    }
+    val psm = readPsm()
+    return if (psm > 0) connect(psm) else null
+}
+
+/** TLS over a Bluetooth socket: the handshake has no timeout of its own; after [timeoutMs] [close] ends it. */
+internal fun guardedHandshake(es: EngineStream, timeoutMs: Long, close: () -> Unit) =
+    Watchdog.guard(timeoutMs, "TLS over Bluetooth", { runCatching(close) }) { es.handshake() }

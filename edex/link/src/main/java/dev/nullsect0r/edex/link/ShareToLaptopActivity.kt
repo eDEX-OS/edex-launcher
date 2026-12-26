@@ -1,14 +1,17 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 // Share-sheet target "Send to laptop": files are offered to the laptop, plain text goes to its clipboard.
 // Any app can start this, so nothing is sent without the user's OK in this activity's own dialog, and URIs
-// that would make us hand over our own private files (file://, our own content providers) are refused.
+// that would make us hand over our own private files (file://, our own content providers) or data the sender
+// couldn't read itself (no read grant came with the share; see ShareUriPolicy) are refused.
 package dev.nullsect0r.edex.link
 
+import android.Manifest
 import android.app.Activity
 import android.app.AlertDialog
 import android.content.ContentResolver
 import android.content.DialogInterface
 import android.content.Intent
+import android.content.pm.PackageManager
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
@@ -85,12 +88,27 @@ class ShareToLaptopActivity : Activity() {
         }.start()
     }
 
-    /** Refuses file:// (could point into our private storage) and content:// URIs served by our own app. */
+    /**
+     * Refuses file:// (could point into our private storage), content:// URIs served by our own app, and URIs
+     * the sender didn't grant us (see [ShareUriPolicy]: SMS, contacts or call-log URIs we'd read with our own
+     * permissions).
+     */
     private fun allowed(uri: Uri): Boolean {
         if (uri.scheme != ContentResolver.SCHEME_CONTENT) return false
         val authority = uri.authority?.substringAfter('@') ?: return false // "userId@authority" on multi-user
         val owner = runCatching { packageManager.resolveContentProvider(authority, 0)?.packageName }.getOrNull()
-        return owner != packageName
+        if (owner == packageName) return false
+        val flag = (intent?.flags ?: 0) and Intent.FLAG_GRANT_READ_URI_PERMISSION != 0
+        val readable = checkCallingOrSelfUriPermission(uri, Intent.FLAG_GRANT_READ_URI_PERMISSION) == PackageManager.PERMISSION_GRANTED
+        return ShareUriPolicy.allowed(authority, flag, readable) { g ->
+            val perms = when (g) {
+                ShareUriPolicy.Guard.SMS -> listOf(Manifest.permission.READ_SMS)
+                ShareUriPolicy.Guard.CONTACTS -> listOf(Manifest.permission.READ_CONTACTS)
+                ShareUriPolicy.Guard.CALL_LOG -> listOf(Manifest.permission.READ_CALL_LOG)
+                ShareUriPolicy.Guard.MEDIA -> listOf(Manifest.permission.READ_EXTERNAL_STORAGE)
+            }
+            perms.any { checkSelfPermission(it) == PackageManager.PERMISSION_GRANTED }
+        }
     }
 
     private fun displayName(uri: Uri): String = runCatching {

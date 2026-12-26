@@ -212,6 +212,11 @@ internal data class ScaffoldConfiguration(
      */
     val finishOnBack: Boolean = false,
     val darkSearchBar: Boolean = false,
+    /**
+     * eDEX: what the bars actually sit on over a secondary page (the background colour at its transparency
+     * over the wallpaper). Picks the bar icon colour; null = [backgroundColor].
+     */
+    val barBackdropColor: Color? = null,
 ) {
     val searchBarTap = ScaffoldGesture(
         component = searchComponent,
@@ -344,7 +349,7 @@ internal class LauncherScaffoldState(
     }
 
     val darkStatusBarIcons by derivedStateOf {
-        val isLightBackground = config.backgroundColor.luminance() > 0.5f
+        val isLightBackground = (config.barBackdropColor ?: config.backgroundColor).luminance() > 0.5f
         when {
             statusBarScrim -> isLightBackground
             currentProgress < 0.5f && !config.homeComponent.drawBackground -> {
@@ -361,7 +366,7 @@ internal class LauncherScaffoldState(
         }
     }
     val darkNavBarIcons by derivedStateOf {
-        val isLightBackground = config.backgroundColor.luminance() > 0.5f
+        val isLightBackground = (config.barBackdropColor ?: config.backgroundColor).luminance() > 0.5f
         when {
             navBarScrim -> isLightBackground
             currentProgress < 0.5f && !config.homeComponent.drawBackground -> {
@@ -1107,6 +1112,21 @@ internal fun LauncherScaffold(
             androidx.compose.runtime.snapshotFlow { state.currentOffset }.collect {
                 dev.nullsect0r.edex.wallpaper.EdexParallax.update(wallpaperManager, view, it.x / widthPx, it.y / heightPx)
             }
+        }
+        // eDEX: a page with its own background (drawer, search) covers the home screen: freeze the live background.
+        LaunchedEffect(state) {
+            androidx.compose.runtime.snapshotFlow {
+                state.isSettledOnSecondaryPage && state.currentComponent?.drawBackground == true
+            }.collect { dev.nullsect0r.edex.wallpaper.EdexParallax.setCovered(it) }
+        }
+        androidx.compose.runtime.DisposableEffect(Unit) {
+            onDispose { dev.nullsect0r.edex.wallpaper.EdexParallax.setCovered(false) }
+        }
+        // eDEX: how far a secondary page (search, drawer, widgets) is open, so the chrome can step aside
+        LaunchedEffect(state) {
+            androidx.compose.runtime.snapshotFlow {
+                if (config.homeComponent is SearchComponent) 1f else state.currentProgress
+            }.collect { de.mm20.launcher2.ui.edex.EdexScaffoldProgress.value = it }
         }
 
         LaunchedEffect(state.isAtTop, state.isAtBottom) {

@@ -26,8 +26,21 @@ import kotlin.coroutines.resume
 class AndroidP2pRadio(context: Context) : P2pRadio {
     private val context = context.applicationContext
     private val p2p: WifiP2pManager? = context.getSystemService(WifiP2pManager::class.java)
-    private val channel: WifiP2pManager.Channel? by lazy { p2p?.initialize(this.context, Looper.getMainLooper(), null) }
-    @Volatile private var reservation: WifiManager.LocalOnlyHotspotReservation? = null
+    /**
+     * The channel to the Wi-Fi Direct framework. The system drops it when Wi-Fi Direct restarts (Wi-Fi toggled,
+     * framework crash); every call on a dead channel fails or never calls back, so the listener forgets it and
+     * the next use initialises a fresh one.
+     */
+    @Volatile private var ch: WifiP2pManager.Channel? = null
+    private val channelListener = WifiP2pManager.ChannelListener {
+        Log.d("EdexLink", "Wi-Fi Direct channel disconnected")
+        ch = null
+    }
+    private val channel: WifiP2pManager.Channel?
+        get() = ch ?: synchronized(this) {
+            ch ?: p2p?.let { runCatching { it.initialize(context, Looper.getMainLooper(), channelListener) }.getOrNull() }?.also { ch = it }
+        }
+    private val reservation = ReservationSlot<WifiManager.LocalOnlyHotspotReservation>()
     @Volatile override var onHotspotStopped: (() -> Unit)? = null
     @Volatile private var channelUsed = false
 
@@ -43,9 +56,13 @@ class AndroidP2pRadio(context: Context) : P2pRadio {
         channelUsed = true
         // Still in an older group (ours or someone else's): leave it first, or "formed" below would be stale.
         if (connectionInfo(mgr, ch)?.groupFormed == true) { leaveGroup(); delay(1_000) }
-        val config = WifiP2pConfig.Builder().setNetworkName(ssid).setPassphrase(passphrase).apply {
-            freqMhz?.takeIf { it > 0 }?.let { runCatching { setGroupOperatingFrequency(it) } }
-        }.build()
+        // The builder throws on a name that isn't DIRECT-xy… or a passphrase outside 8–63 characters.
+        val config = try {
+            WifiP2pConfig.Builder().setNetworkName(ssid).setPassphrase(passphrase).apply {
+                freqMhz?.takeIf { it > 0 }?.let { runCatching { setGroupOperatingFrequency(it) } }
+            }.build()
+        } catch (e: Exception) { return "bad Wi-Fi Direct offer: ${e.message}" }
+        // A callback that never comes (dead channel) is bounded by the controller cancelling this join.
         val err = suspendCancellableCoroutine<String?> { cont ->
             try {
                 mgr.connect(ch, config, object : WifiP2pManager.ActionListener {
@@ -88,22 +105,27 @@ class AndroidP2pRadio(context: Context) : P2pRadio {
 
     override fun release() {
         stopHotspot()
-        if (channelUsed && Build.VERSION.SDK_INT >= 27) runCatching { channel?.close() }
+        if (channelUsed && Build.VERSION.SDK_INT >= 27) runCatching { ch?.close() }
+        ch = null
     }
 
     @SuppressLint("MissingPermission")
     override suspend fun startHotspot(): HotspotResult {
         if (!nearbyWifiGranted()) return HotspotResult(error = "Nearby Wi-Fi permission missing")
         val wifi = context.getSystemService(WifiManager::class.java) ?: return HotspotResult(error = "no Wi-Fi")
-        reservation?.let { return creds(it) }
+        reservation.current?.let { return creds(it) }
         val r = withTimeoutOrNull(15_000) {
             suspendCancellableCoroutine<Any> { cont ->
                 try {
                     wifi.startLocalOnlyHotspot(object : WifiManager.LocalOnlyHotspotCallback() {
+                        // This start's reservation: a late onStopped from an older hotspot mustn't drop the newer one.
+                        private var mine: WifiManager.LocalOnlyHotspotReservation? = null
                         override fun onStarted(res: WifiManager.LocalOnlyHotspotReservation) {
-                            if (cont.isActive) cont.resume(res) else res.close()
+                            if (cont.isActive) { mine = res; cont.resume(res) } else res.close()
                         }
-                        override fun onStopped() { reservation = null; runCatching { onHotspotStopped?.invoke() } }
+                        override fun onStopped() {
+                            if (reservation.stopped(mine)) runCatching { onHotspotStopped?.invoke() }
+                        }
                         override fun onFailed(reason: Int) { if (cont.isActive) cont.resume("hotspot failed ($reason)") }
                     }, Handler(Looper.getMainLooper()))
                 } catch (e: Exception) {
@@ -113,7 +135,7 @@ class AndroidP2pRadio(context: Context) : P2pRadio {
             }
         } ?: return HotspotResult(error = "hotspot timed out")
         if (r !is WifiManager.LocalOnlyHotspotReservation) return HotspotResult(error = r.toString())
-        reservation = r
+        reservation.set(r)
         return creds(r)
     }
 
@@ -131,8 +153,24 @@ class AndroidP2pRadio(context: Context) : P2pRadio {
     }
 
     override fun stopHotspot() {
-        reservation?.let { runCatching { it.close() }.onFailure { e -> Log.d("EdexLink", "hotspot close", e) } }
-        reservation = null
+        reservation.take()?.let { runCatching { it.close() }.onFailure { e -> Log.d("EdexLink", "hotspot close", e) } }
+    }
+}
+
+/**
+ * The hotspot reservation that's current. Each start's callback knows its own reservation; when the system
+ * reports one stopped, only the current one is cleared (and reported), so a late callback from an older
+ * hotspot can't drop the handle to the newer one (which then could never be closed).
+ */
+class ReservationSlot<T : Any> {
+    @Volatile var current: T? = null; private set
+    fun set(r: T) { current = r }
+    @Synchronized fun take(): T? = current.also { current = null }
+    /** The system stopped [r]: true if it was the current reservation (now cleared). */
+    @Synchronized fun stopped(r: T?): Boolean {
+        if (r == null || current !== r) return false
+        current = null
+        return true
     }
 }
 

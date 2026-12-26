@@ -1,0 +1,2 @@
+• Choose where the Aetheris status widget sits on the home screen (top to bottom); it never covers the clock, dock or search bar
+• Launcher backups now include your eDEX settings (look, icon background, status widget)

@@ -18,6 +18,8 @@ class LinkConnection(
     input: InputStream,
     private val output: OutputStream,
     private val closer: Closeable,
+    /** A TCP link's socket while its handshake timeout is still set (cleared once the hello arrived). */
+    private val handshakeSocket: java.net.Socket? = null,
 ) {
     private val din = DataInputStream(BufferedInputStream(input))
     private val closed = AtomicBoolean(false)
@@ -31,6 +33,9 @@ class LinkConnection(
     fun sendBytes(bytes: ByteArray) = synchronized(output) {
         output.write(bytes); output.flush()
     }
+
+    /** The hello arrived: from now on a quiet link is fine (keepalive decides), so reads block again. */
+    fun handshakeDone() { handshakeSocket?.let { runCatching { it.soTimeout = 0 } } }
 
     /** Starts the reader thread; [onClosed] runs once when the link ends. */
     fun start(onFrame: (LinkConnection, Frame) -> Unit, onClosed: (LinkConnection, Throwable?) -> Unit) {

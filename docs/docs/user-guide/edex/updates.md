@@ -9,6 +9,10 @@ How eDEX Launcher updates depends on where you got it.
 To see which one you have, go to Settings > About. If you see an **Updates** section there, you have
 the GitHub build.
 
+Settings > About also has an **eDEX Launcher** section. **Source code** opens the launcher's source
+on GitHub. **Based on Kvaesitso by MM20** opens the project eDEX Launcher is built on. The licence is
+the GNU Affero General Public License 3.0 or later.
+
 ## GitHub build
 
 ### Automatic checks
@@ -58,6 +62,7 @@ other. To switch:
 3. Install the other build.
 4. Restore your backup.
 
-Pairings aren't part of the backup, so pair eDEX Link and Aetheris again after switching. Note that texts from the phone's
-SMS store in [eDEX Link](/docs/user-guide/edex/link#github-build-and-google-play-build) are only in the
-GitHub build.
+eDEX Link and Aetheris aren't part of the backup, so pair them again after switching and set your
+eDEX Link switches again. Note that texts from the phone's SMS store and the caller's number in
+[eDEX Link](/docs/user-guide/edex/link#github-build-and-google-play-build) are only in the GitHub
+build.

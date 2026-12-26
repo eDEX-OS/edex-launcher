@@ -20,6 +20,8 @@ import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.jsonPrimitive
+import kotlinx.coroutines.flow.drop
+import kotlinx.coroutines.launch
 import java.io.ByteArrayOutputStream
 import java.util.concurrent.ConcurrentHashMap
 
@@ -43,14 +45,29 @@ class NotifMirror(private val context: Context, private val session: LinkSession
         runCatching { worker.execute { runCatching(block).onFailure { android.util.Log.w("EdexLink", "notif mirror", it) } } }
     }
 
+    private var privateWatch: kotlinx.coroutines.Job? = null
+
     fun start() {
         NotificationHooks.listener = this
         bg { if (enabled()) NotificationHooks.active().forEach { post(it) } }
+        // "Include private notifications" switched: send the ones it lets through, withdraw the ones it no longer does.
+        privateWatch = kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.Dispatchers.Default).launch {
+            dev.nullsect0r.edex.link.LinkSettings.get(context).mirrorPrivate.drop(1).collect { bg { refilter() } }
+        }
     }
 
     fun stop() {
+        privateWatch?.cancel()
         if (NotificationHooks.listener === this) NotificationHooks.listener = null
         worker.shutdown()
+    }
+
+    private fun refilter() {
+        if (!enabled()) return
+        for (sbn in NotificationHooks.active()) {
+            if (mirrored(sbn)) post(sbn)
+            else if (sent.containsKey(sbn.key)) removed(sbn)
+        }
     }
 
     /** After a session reset: send the current set again. */
@@ -65,10 +82,13 @@ class NotifMirror(private val context: Context, private val session: LinkSession
         if (n.flags and Notification.FLAG_GROUP_SUMMARY != 0) return false
         if (n.category == Notification.CATEGORY_SERVICE || n.category == Notification.CATEGORY_TRANSPORT) return false
         if (n.flags and Notification.FLAG_FOREGROUND_SERVICE != 0) return false
-        // Private by the app's or the user's choice: secret notifications and the work profile stay on the phone.
-        if (n.visibility == Notification.VISIBILITY_SECRET) return false
-        if (sbn.user != android.os.Process.myUserHandle()) return false
-        return true
+        // Private by the app's or the user's choice: secret notifications and the work profile stay on the phone
+        // unless the user turned on "Include private notifications".
+        return dev.nullsect0r.edex.link.NotifFilter.privacyAllows(
+            secret = n.visibility == Notification.VISIBILITY_SECRET,
+            otherProfile = sbn.user != android.os.Process.myUserHandle(),
+            mirrorPrivate = settings.mirrorPrivate.value,
+        )
     }
 
     override fun onPosted(sbn: StatusBarNotification) = bg { post(sbn) }

@@ -1,0 +1,73 @@
+#!/data/data/com.termux/files/usr/bin/bash
+# SPDX-License-Identifier: AGPL-3.0-or-later
+# edex-run <app-id>: starts a Linux app from the Debian container on its own X display (:10, :11, ...) served by
+# Termux:X11 with "-tag edex-<app-id>", so it shows as its own Android window. eDEX Launcher calls this over
+# RUN_COMMAND and opens the window itself (termux-x11-window://<tag>). Returns at once; everything it starts
+# runs detached with output in ~/.edex/logs/<tag>.log. Running it again for a running app does nothing.
+set -euo pipefail
+# shellcheck source=edex-common.sh
+. "$HOME/.edex/lib/edex-common.sh"
+
+id="${1:-}"
+[ -n "$id" ] || edex_die "usage: edex-run <app-id>"
+edex_valid_id "$id" || edex_die "invalid app id '$id'"
+edex_setup_done || edex_die "Linux apps aren't set up (run edex-linux-setup)"
+desktop=$(edex_desktop_file "$id") || edex_die "no $id.desktop in the container"
+
+tag=$(edex_tag "$id")
+n=$(edex_display_for "$tag")
+mkdir -p "$EDEX_STATE" "$EDEX_LOGS"
+log="$EDEX_LOGS/$tag.log"
+xpid_file="$EDEX_STATE/$tag.xpid"
+apid_file="$EDEX_STATE/$tag.apid"
+
+# The Exec line without .desktop field codes (%f %F %u %U %i %c %k ...; "%%" is a literal %).
+exec_line=$(edex_desktop_key "$desktop" Exec)
+[ -n "$exec_line" ] || edex_die "$id.desktop has no Exec line"
+exec_line=$(printf '%s' "$exec_line" | sed -E 's/(^|[[:space:]])"?%[fFuUdDnNickvm]"?([[:space:]]|$)/\1\2/g; s/%%/%/g')
+flags=""
+[ -f "$EDEX_FLAGS/$id.conf" ] && flags=$(head -n1 "$EDEX_FLAGS/$id.conf")
+
+if edex_pid_alive "$(edex_read_pid "$apid_file")"; then
+    echo "running $tag on :$n"
+    exit 0
+fi
+
+{
+    echo "--- $(date '+%F %T') edex-run $id (:$n, tag $tag)"
+    echo "exec: $exec_line $flags"
+} >> "$log"
+
+edex_ensure_pulse
+if command -v termux-wake-lock >/dev/null; then termux-wake-lock >/dev/null 2>&1 || true; fi
+
+# X server: one per app, its own Termux:X11 window via -tag.
+if ! edex_pid_alive "$(edex_read_pid "$xpid_file")"; then
+    rm -f "$TMPDIR/.X11-unix/X$n" "$TMPDIR/.X$n-lock"
+    setsid nohup termux-x11 ":$n" -tag "$tag" </dev/null >>"$log" 2>&1 &
+    echo $! > "$xpid_file"
+    for _ in $(seq 1 50); do
+        [ -S "$TMPDIR/.X11-unix/X$n" ] && break
+        sleep 0.2
+    done
+    [ -S "$TMPDIR/.X11-unix/X$n" ] || echo "warning: X socket :$n not up yet" >> "$log"
+fi
+
+# The app, as the container user, in a D-Bus session. When it exits, edex-stop closes the X server and window.
+# The command goes through a script in the shared /tmp, so the Exec line's own quoting stays intact.
+launcher="$TMPDIR/$tag.sh"
+cat > "$launcher" <<SH
+export DISPLAY=:$n PULSE_SERVER=127.0.0.1 XDG_RUNTIME_DIR=/tmp/edex-runtime-$EDEX_USER
+mkdir -p "\$XDG_RUNTIME_DIR" && chmod 700 "\$XDG_RUNTIME_DIR"
+exec dbus-launch --exit-with-session $exec_line $flags
+SH
+chmod 644 "$launcher"
+# The wrapper forgets its own pid file before calling edex-stop, which would otherwise kill its own group.
+# shellcheck disable=SC2016 # expanded by the inner bash
+setsid nohup bash -c '
+    proot-distro login "$1" --user "$2" --shared-tmp -- /bin/sh "/tmp/$3.sh"
+    rm -f "$5"
+    "$HOME/.edex/bin/edex-stop" "$4" --quiet
+' edex-run "$EDEX_DISTRO" "$EDEX_USER" "$tag" "$id" "$apid_file" </dev/null >>"$log" 2>&1 &
+echo $! > "$apid_file"
+echo "started $tag on :$n"

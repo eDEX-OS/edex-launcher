@@ -30,6 +30,7 @@ import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
@@ -63,6 +64,7 @@ class LinkManager(
     /** Re-evaluates the keepalive policy / p2p idle timer now. */
     private val policyWake = Channel<Unit>(Channel.CONFLATED)
     @Volatile private var screenOn = true
+    @Volatile private var charging = false
     /** A pending reason to look at the relay (null: none). */
     private val relayTrigger = java.util.concurrent.atomic.AtomicReference<RelayPolicy.Trigger?>(null)
     /** A big transfer asked for the relay; kept while that transfer runs or moved bytes in the last minute. */
@@ -114,6 +116,7 @@ class LinkManager(
         if (hadLinks && !has) { noLinkStep = 0; noLinkRetryAt = 0; relayTrigger.compareAndSet(null, RelayPolicy.Trigger.NoLink) }
         if (has) noLinkRetryAt = 0
         hadLinks = has
+        reschedulePeriodic()
         // mDNS only while there's no LAN link: an active discovery can hold the Wi-Fi multicast lock.
         val lanUp = session.has("lan")
         if (lanUp != mdnsPaused) { mdnsPaused = lanUp; scope.launch { if (lanUp) stopMdns() else startMdns() } }
@@ -121,14 +124,18 @@ class LinkManager(
         runCatching { onLinks() }
     }
 
+    /** A link.p2p.* body for the log, without the Wi-Fi passphrase. */
+    private fun p2pLogBody(b: JsonObject) = JsonObject(b.mapValues { (k, v) -> if (k == "passphrase") JsonPrimitive("***") else v })
+
     /** Wi-Fi Direct / hotspot for bulk (§6.4). */
     private val p2pRadio = AndroidP2pRadio(context)
     private val p2p: P2pController = P2pController(p2pRadio, object : P2pHost {
-        override fun send(t: String, b: JsonObject) = session.sendControl(t, b)
-        override suspend fun dial(host: String, port: Int): Boolean {
+        override fun send(t: String, b: JsonObject) { Log.d("EdexLink", "p2p: -> $t ${p2pLogBody(b)}"); session.sendControl(t, b) }
+        override suspend fun dial(host: String, port: Int, timeoutMs: Long): Boolean {
             val peer = store.peer.value ?: return false
             _state.value = LinkState.Connecting("p2p")
-            return runCatching { session.attach(TcpDialer.dial(LinkTls(identity, peer.fp), "p2p", host, port)); true }
+            val t = timeoutMs.coerceIn(500, Int.MAX_VALUE.toLong()).toInt()
+            return runCatching { session.attach(TcpDialer.dial(LinkTls(identity, peer.fp), "p2p", host, port, timeoutMs = minOf(4000, t), handshakeMs = minOf(5_000, t))); true }
                 .onFailure { Log.d("EdexLink", "p2p $host: ${it.message}") }.getOrDefault(false).also { publish() }
         }
         override fun hasLink() = session.has("p2p")
@@ -155,16 +162,15 @@ class LinkManager(
         }
     }
 
-    /** Unlock, network change, the 15-minute worker: look at the relay if nothing else is up. */
+    /** Unlock, network change, the periodic worker: look at the relay if nothing else is up. */
     fun requestRelayCheck(trigger: RelayPolicy.Trigger) {
         relayTrigger.compareAndSet(null, trigger)
         wake.trySend(Unit)
     }
 
-    /** CompanionDeviceManager says the laptop left Bluetooth range: drop the BT standby. */
+    /** CompanionDeviceManager says the laptop left Bluetooth range: the loop drops the BT standby unless BLE still sees it. */
     fun onCompanionGone() {
         BlePresence.markLost()
-        if (session.has("bt") && session.openLinks().any { it != "bt" }) session.closeLink("bt")
         wake.trySend(Unit)
     }
 
@@ -178,13 +184,22 @@ class LinkManager(
     private val receiver = object : android.content.BroadcastReceiver() {
         override fun onReceive(c: Context, intent: android.content.Intent) {
             when (intent.action) {
-                android.content.Intent.ACTION_SCREEN_ON -> { screenOn = true; policyWake.trySend(Unit) }
+                android.content.Intent.ACTION_SCREEN_ON -> { screenOn = true; policyWake.trySend(Unit); wake.trySend(Unit) }
                 android.content.Intent.ACTION_SCREEN_OFF -> { screenOn = false; policyWake.trySend(Unit) }
+                android.content.Intent.ACTION_POWER_CONNECTED -> { charging = true; reschedulePeriodic() }
+                android.content.Intent.ACTION_POWER_DISCONNECTED -> { charging = false; reschedulePeriodic() }
                 android.content.Intent.ACTION_USER_PRESENT -> requestRelayCheck(RelayPolicy.Trigger.Unlock)
                 android.bluetooth.BluetoothAdapter.ACTION_STATE_CHANGED -> {
                     // The adapter's scans die when Bluetooth goes off: register again once it's back on.
-                    if (intent.getIntExtra(android.bluetooth.BluetoothAdapter.EXTRA_STATE, -1) == android.bluetooth.BluetoothAdapter.STATE_ON)
-                        BlePresence.start(context)
+                    when (intent.getIntExtra(android.bluetooth.BluetoothAdapter.EXTRA_STATE, -1)) {
+                        android.bluetooth.BluetoothAdapter.STATE_ON -> {
+                            BlePresence.start(context)
+                            // Bluetooth just came on: one dial now instead of waiting out the blind-dial interval
+                            // (a laptop that doesn't advertise over BLE would otherwise wait up to 10 min).
+                            lastBlindBtMs = 0L
+                        }
+                        android.bluetooth.BluetoothAdapter.STATE_OFF -> BlePresence.adapterOff()
+                    }
                     wake.trySend(Unit)
                 }
             }
@@ -244,11 +259,12 @@ class LinkManager(
                 .addCapability(NetworkCapabilities.NET_CAPABILITY_NOT_VPN).build(), localCallback)
         }.isSuccess
         startMdns()
-        BlePresence.onSeen = { wake.trySend(Unit) }
+        BlePresence.onChange = { wake.trySend(Unit) }
         BlePresence.start(context)
         scope.launch { loop() }
         scope.launch {
             for (env in controls) {
+                if (env.t.startsWith("link.p2p.")) Log.d("EdexLink", "p2p: <- ${env.t} ${p2pLogBody(env.b)}")
                 runCatching { if (env.t == "link.candidates") p2p.onCandidates(env.b) else p2p.onControl(env.t, env.b) }
                     .onFailure { Log.w("EdexLink", "control ${env.t}", it) }
                 policyWake.trySend(Unit)
@@ -265,6 +281,7 @@ class LinkManager(
         screenOn = context.getSystemService(android.os.PowerManager::class.java)?.isInteractive ?: true
         ContextCompat.registerReceiver(context, receiver, android.content.IntentFilter().apply {
             addAction(android.content.Intent.ACTION_SCREEN_ON); addAction(android.content.Intent.ACTION_SCREEN_OFF)
+            addAction(android.content.Intent.ACTION_POWER_CONNECTED); addAction(android.content.Intent.ACTION_POWER_DISCONNECTED)
         }, ContextCompat.RECEIVER_NOT_EXPORTED)
         // USER_PRESENT comes from SystemUI and the adapter state from the Bluetooth process, not the system uid: a
         // not-exported receiver never gets them. Both are protected broadcasts, so exporting doesn't let apps spoof them.
@@ -272,12 +289,19 @@ class LinkManager(
             addAction(android.content.Intent.ACTION_USER_PRESENT); addAction(android.bluetooth.BluetoothAdapter.ACTION_STATE_CHANGED)
         }, ContextCompat.RECEIVER_EXPORTED)
         relayTrigger.set(RelayPolicy.Trigger.Start)
-        RelayCheckWorker.schedule(context)
+        charging = context.getSystemService(android.os.BatteryManager::class.java)?.isCharging ?: false
+        reschedulePeriodic()
         scope.launch { keepaliveLoop() }
         // Wi-Fi Direct / hotspot switched off under Advanced: drop it now.
         scope.launch {
             dev.nullsect0r.edex.link.LinkSettings.get(context).disabledTransports.collect { if ("p2p" in disabled()) p2p.shutdown() }
         }
+    }
+
+    /** The relay-check job's period follows charging and whether any link is up (RelayPolicy.periodicMinutes). */
+    private fun reschedulePeriodic() {
+        if (store.peer.value == null) return
+        RelayCheckWorker.schedule(context, RelayPolicy.periodicMinutes(charging, session.openLinks().isNotEmpty()))
     }
 
     private fun policyInputs() = KeepalivePolicy.Inputs(screenOn, runCatching { transferActive() }.getOrDefault(false), session.lastFeatureMs)
@@ -312,7 +336,7 @@ class LinkManager(
         runCatching { context.getSystemService(ConnectivityManager::class.java).unregisterNetworkCallback(netCallback) }
         runCatching { context.getSystemService(ConnectivityManager::class.java).unregisterNetworkCallback(localCallback) }
         stopMdns()
-        BlePresence.onSeen = null
+        BlePresence.onChange = null
         BlePresence.stop(context)
         // The idle timer dies with the scope: drop a group / hotspot now rather than leave it up.
         runCatching { p2p.shutdownNow() }
@@ -384,7 +408,7 @@ class LinkManager(
         var backoff = 1000L
         while (scope.isActive) {
             val peer = store.peer.value
-            if (peer == null) { publish(); wake.receive(); continue }
+            if (peer == null || forgetting) { publish(); wake.receive(); continue }
             noLinkRetryAt.let { at -> if (at > 0 && System.currentTimeMillis() >= at) { noLinkRetryAt = 0; relayTrigger.compareAndSet(null, RelayPolicy.Trigger.NoLink) } }
             val tls = LinkTls(identity, peer.fp)
             val (lan, tail, relayUrl) = candidates(peer)
@@ -392,27 +416,26 @@ class LinkManager(
             val activeRank = session.active?.let { rank[it.link] } ?: 99
             var added = false
             // LAN first, then tailnet, then the relay; only links better than the active one.
-            if (activeRank > 0 && "lan" !in off && !session.has("lan") && DialPolicy.dialLan(localWatched, localNet != null)) added = tryTcp(tls, lan)
-            // Bluetooth rides along with LAN as hot standby (or carries the session alone): dialled when the
-            // laptop was seen over BLE in the last 10 min, or when there is no LAN link.
+            val lanPossible = "lan" !in off && DialPolicy.dialLan(localWatched, localNet != null)
+            if (DialPolicy.wantLan(session.active?.link) && lanPossible && !session.has("lan")) added = tryTcp(tls, lan)
+            // Bluetooth rides along with LAN as hot standby (or carries the session alone): dialled while the
+            // laptop is in range (BLE / companion presence), or when there is no LAN link.
             val bt = btAddress(peer)
             val nowMs = System.currentTimeMillis()
-            val seenRecently = nowMs - BlePresence.lastSeen < 600_000
-            if ("bt" !in off && bt != null && !session.has("bt") && BtLink.available(context) &&
-                DialPolicy.dialBt(seenRecently, BlePresence.scanning, session.has("lan"), lastBlindBtMs, nowMs)) {
-                if (!seenRecently) lastBlindBtMs = nowMs
-                _state.value = LinkState.Connecting("bt")
-                val ok = runCatching { session.attach(BtLink.dial(context, tls, bt.first, bt.second)); true }
-                    .onFailure { Log.d("EdexLink", "bt: ${it.message}") }.getOrDefault(false)
-                added = added || ok
-            } else if (session.has("bt") && session.has("lan") && !seenRecently && BlePresence.lastSeen > 0) {
-                session.closeLink("bt") // no BLE sighting for 10 min: drop the standby to save power
+            BlePresence.rearmIfStale(context, nowMs)
+            val present = BlePresence.present(nowMs)
+            if ("bt" !in off && bt != null && !session.has("bt") && btJob?.isActive != true && BtLink.available(context) &&
+                DialPolicy.dialBt(present, BlePresence.scanning, session.has("lan"), lastBlindBtMs, nowMs)) {
+                if (!present) lastBlindBtMs = nowMs
+                dialBt(tls, bt)
+            } else if (DialPolicy.dropBtStandby(session.has("bt"), session.openLinks().any { it != "bt" }, present, BlePresence.presence.everSeen)) {
+                session.closeLink("bt") // the laptop left range (MATCH_LOST / companion gone): drop the standby
             }
             // Tailscale addresses are reachable only through the VPN: without it the SYNs just wake the radio.
             if (!added && activeRank > 1 && "tailnet" !in off && !session.has("tailnet") && tail.isNotEmpty() && vpnUp())
                 added = tryTcp(tls, tail)
             // The relay: held only while useful (RelayPolicy). Let go once something else is up and no transfer
-            // needs it; otherwise look at it only on a trigger (start, unlock, network change, 15-min worker,
+            // needs it; otherwise look at it only on a trigger (start, unlock, network change, periodic worker,
             // all links lost, a big transfer), never by polling with a socket open.
             val others = session.openLinks() - "relay"
             if (session.has("relay") && RelayPolicy.shouldRelease(others, bulkWantsRelay(), session.active?.link == "relay")) {
@@ -421,7 +444,7 @@ class LinkManager(
             }
             val trigger = relayTrigger.get()
             // Unpaired (or revoked) while dialling above: don't touch the relay with the old pair.
-            if (store.peer.value == null) continue
+            if (store.peer.value == null || forgetting) continue
             if (trigger != null && (!added || trigger == RelayPolicy.Trigger.Bulk)) {
                 relayTrigger.compareAndSet(trigger, null)
                 val now = session.openLinks() - "relay"
@@ -436,15 +459,34 @@ class LinkManager(
             }
             publish()
             if (added) backoff = 1000L
-            // Connected on the best tier: idle. Connected on a worse tier: probe better links every 60 s.
-            val wait = when {
-                session.active?.let { rank[it.link] == 0 } == true -> 300_000L
-                session.active != null -> 60_000L
-                added -> 5_000L
-                else -> backoff.also { backoff = (backoff * 2).coerceAtMost(60_000L) }
-            }
+            // Connected on the best tier: idle. Connected on a worse tier: probe better links every 60 s (5 min with
+            // the screen off). Nothing up: back off to 60 s (5 min with the screen off); events reset it.
+            val wait = DialPolicy.loopWaitMs(
+                bestTier = DialPolicy.bestTier(session.active?.link, lanPossible && lan.isNotEmpty()), connected = session.active != null,
+                added = added, backoffMs = backoff, screenOn = screenOn,
+            ).also { if (session.active == null && !added) backoff = DialPolicy.nextBackoffMs(backoff, screenOn) }
             val retryIn = noLinkRetryAt.takeIf { it > 0 }?.let { (it - System.currentTimeMillis()).coerceAtLeast(100) }
             withTimeoutOrNull(if (retryIn != null) minOf(wait, retryIn) else wait) { wake.receive() }?.let { backoff = 1000L }
+        }
+    }
+
+    /** The Bluetooth dial in flight (at most one), off the loop so LAN/tailnet/relay keep dialling meanwhile. */
+    @Volatile private var btJob: Job? = null
+
+    /**
+     * Dials Bluetooth in its own job: RFCOMM/L2CAP connect, the GATT read and TLS are bounded in BtLink, the
+     * laptop's hello here. A link that comes up wakes the loop through onLinksChanged; a failure doesn't (the
+     * loop's backoff paces the next try).
+     */
+    private fun dialBt(tls: LinkTls, bt: Pair<String, Int>) {
+        btJob = scope.launch {
+            val ok = runCatching {
+                val conn = BtLink.dial(context, tls, bt.first, bt.second, onPsm = { if (it != bt.second) store.setBtPsm(it) })
+                try { Watchdog.guard(BtLink.HELLO_TIMEOUT_MS, "hello over Bluetooth", { conn.close() }) { session.attach(conn) } }
+                catch (e: Exception) { conn.close(); throw e }
+                true
+            }.onFailure { Log.d("EdexLink", "bt: ${it.message}") }.getOrDefault(false)
+            if (!ok) publish()
         }
     }
 
@@ -473,6 +515,7 @@ class LinkManager(
 
     private fun tryTcp(tls: LinkTls, list: List<LinkCandidate>): Boolean {
         for (c in list) {
+            if (forgetting) return false
             _state.value = LinkState.Connecting(c.link)
             val net = if (c.link == "lan") localNet else null
             val ok = runCatching { session.attach(TcpDialer.dial(tls, c.link, c.host, c.port, network = net)); true }
@@ -492,6 +535,9 @@ class LinkManager(
      * Unpair: tell the laptop (reliable), drop the relay registration and every local trace. With no link up,
      * waits up to [reachMs] for one (the loop dials, and looks at the relay) so pair.revoke has a way out.
      */
+    /** Set once pair.revoke went out: the dial loop stops dialling (see [forget]). */
+    @Volatile private var forgetting = false
+
     suspend fun forget(notifyLaptop: Boolean = true, reachMs: Long = 0) {
         val peer = store.peer.value
         if (notifyLaptop && peer != null) {
@@ -499,13 +545,20 @@ class LinkManager(
                 requestRelayCheck(RelayPolicy.Trigger.Start)
                 withTimeoutOrNull(reachMs) { while (session.active.let { it == null || it.isClosed }) delay(250) }
             }
-            if (session.active.let { it != null && !it.isClosed }) runCatching { session.send("pair.revoke", JsonObject(emptyMap())); delay(800) }
+            if (session.active.let { it != null && !it.isClosed }) {
+                // The laptop closes the link when pair.revoke arrives: the dial loop mustn't redial it meanwhile
+                // (with the pairing it just revoked, and the identity that's about to be deleted).
+                forgetting = true
+                runCatching { session.send("pair.revoke", JsonObject(emptyMap())); delay(800) }
+            }
             else Log.i("EdexLink", "unpair: laptop not reachable, it keeps the pairing until removed there")
         }
-        if (peer?.relay != null && peer.relayRegistered) runCatching { relay.unregister(peer.relay, peer.pairId) }
+        val relayUrl = Link.safeRelay(peer?.relay)
+        if (peer != null && relayUrl != null && peer.relayRegistered) runCatching { relay.unregister(relayUrl, peer.pairId) }
         // Forget the peer before closing: a closed link wakes the dial loop, which must find nothing to dial
         // (it otherwise redials the laptop with the identity that's about to be deleted).
         store.clear()
+        forgetting = false // nothing left to dial now; a new pairing on this manager dials again
         runCatching { p2p.shutdown() }
         session.closeAll()
         peer?.let { p -> btAddress(p)?.let { runCatching { BtLink.unbond(context, it.first) } } }
@@ -519,7 +572,8 @@ internal data class LinkCandidate(val link: String, val host: String, val port: 
 
 /**
  * LAN candidates (mDNS hits, then the laptop's link.candidates, then non-tailnet QR hosts), tailnet candidates
- * (link.candidates, then tailnet QR hosts) and the relay URL (link.candidates, else the QR code's).
+ * (link.candidates, then tailnet QR hosts) and the relay URL (link.candidates, else the QR code's; only wss://,
+ * and if a relay was named but none is wss://, the built-in relay).
  */
 internal fun linkCandidates(
     candidatesJson: String?, qrHostList: String, qrPort: Int, qrRelay: String?, mdns: List<Pair<String, Int>>,
@@ -535,7 +589,8 @@ internal fun linkCandidates(
     val lan = mdns.map { LinkCandidate("lan", it.first, it.second) } + list("lan") +
         qrHosts.filterNot(isTailnet).map { LinkCandidate("lan", it, qrPort) }
     val tail = list("tailnet") + qrHosts.filter(isTailnet).map { LinkCandidate("tailnet", it, qrPort) }
-    val relayUrl = (c?.get("relay") as? JsonObject)?.get("url")?.jsonPrimitive?.content ?: qrRelay
+    val named = (c?.get("relay") as? JsonObject)?.get("url")?.jsonPrimitive?.content
+    val relayUrl = Link.safeRelay(named) ?: Link.safeRelay(qrRelay) ?: Link.RELAY_URL.takeIf { named != null || qrRelay != null }
     return Triple(lan.distinct(), tail.distinct(), relayUrl)
 }
 

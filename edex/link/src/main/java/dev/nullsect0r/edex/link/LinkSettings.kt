@@ -70,6 +70,15 @@ class LinkSettings private constructor(context: Context) {
 
     fun mirrors(pkg: String) = NotifFilter.mirrored(pkg, _notifMode.value, _blockedApps.value, _allowedApps.value)
 
+    /** Also mirror secret-visibility and work-profile notifications (off: they stay on the phone). */
+    private val _mirrorPrivate = MutableStateFlow(prefs.getBoolean("notif_private", false))
+    val mirrorPrivate: StateFlow<Boolean> = _mirrorPrivate
+
+    fun setMirrorPrivate(on: Boolean) {
+        prefs.edit().putBoolean("notif_private", on).apply()
+        _mirrorPrivate.value = on
+    }
+
     /** Packages seen posting notifications, so the app picker can list apps without a launcher icon. */
     private var seen: Set<String> = prefs.getStringSet("notif_seen", emptySet()) ?: emptySet()
     val seenApps: Set<String> get() = seen
@@ -128,4 +137,11 @@ object NotifFilter {
         NotifMode.AllExceptBlocked -> pkg !in blocked
         NotifMode.OnlyAllowed -> pkg in allowed
     }
+
+    /**
+     * Whether a notification marked secret ([secret]) or posted in another profile ([otherProfile], e.g. the
+     * work profile) may leave the phone: only with [mirrorPrivate] on. Ordinary notifications always may.
+     */
+    fun privacyAllows(secret: Boolean, otherProfile: Boolean, mirrorPrivate: Boolean): Boolean =
+        mirrorPrivate || (!secret && !otherProfile)
 }

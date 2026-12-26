@@ -81,7 +81,9 @@ import de.mm20.launcher2.ui.locals.LocalSnackbarHostState
 import de.mm20.launcher2.ui.locals.LocalWallpaperColors
 import de.mm20.launcher2.ui.locals.LocalWindowSize
 import de.mm20.launcher2.ui.overlays.OverlayHost
+import androidx.compose.ui.graphics.compositeOver
 import de.mm20.launcher2.ui.edex.EdexChromeOverlay
+import de.mm20.launcher2.ui.theme.transparency.transparency
 import de.mm20.launcher2.ui.theme.LauncherTheme
 import de.mm20.launcher2.ui.theme.wallpaperColorsAsState
 
@@ -111,6 +113,7 @@ abstract class SharedLauncherActivity(
             de.mm20.launcher2.ui.edex.update.EdexUpdates.controller?.autoCheck(this@SharedLauncherActivity)
         }
         de.mm20.launcher2.ui.edex.link.LinkSearchActions.register() // eDEX Link search actions
+        de.mm20.launcher2.ui.edex.desktop.DesktopDisplayWatcher.register(this) // eDEX desktop fallback
 
         if (savedInstanceState != null) {
             pauseOnHome = savedInstanceState.getBoolean("pauseOnHome")
@@ -239,8 +242,12 @@ abstract class SharedLauncherActivity(
                                 NavBarEffects(modifier = Modifier.fillMaxSize())
                             }
 
+                            // eDEX: semi-transparent backdrops show the wallpaper through; bar icons are picked for the mix
+                            val barBackdropColor = backgroundColor.copy(alpha = MaterialTheme.transparency.background)
+                                .compositeOver(wallpaperColors.primary)
                             val config = remember(
                                 mode,
+                                barBackdropColor,
                                 reverseSearchResults,
                                 bottomSearchBar,
                                 fixedSearchBar,
@@ -412,6 +419,7 @@ abstract class SharedLauncherActivity(
                                         darkStatusBarIcons = lightStatus,
                                         darkNavBarIcons = lightNav,
                                         backgroundColor = backgroundColor,
+                                        barBackdropColor = barBackdropColor,
                                         showStatusBar = !hideStatus,
                                         showNavBar = !hideNav,
                                         darkSearchBar = darkSearchBar,

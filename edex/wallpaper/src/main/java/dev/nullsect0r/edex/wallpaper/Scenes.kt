@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
-// Original procedural eDEX backgrounds. All uniforms: uRes (px), uTime (s), uPar (parallax -0.5..0.5),
-// uBg / uAccent (linear-ish RGB 0..1).
+// Original procedural eDEX backgrounds. All uniforms: uRes (screen px), uTime (s), uPar (parallax -0.5..0.5),
+// uBg / uAccent (linear-ish RGB 0..1), uScale (buffer px per screen px).
 package dev.nullsect0r.edex.wallpaper
 
 enum class Scene { Grid, Rain, Horizon, Stars, Picture, Video, Pack }
@@ -22,6 +22,10 @@ uniform float uPar;
 uniform float uParY;
 uniform vec3 uBg;
 uniform vec3 uAccent;
+// Off-screen buffer px per screen px (procedural scenes render smaller and are upscaled). FC is the fragment
+// position in screen pixels, so pixel-sized details look the same at any buffer scale.
+uniform float uScale;
+#define FC (gl_FragCoord.xy / uScale)
 float hash(vec2 p) { return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453); }
 float vignette(vec2 uv) { vec2 d = uv - 0.5; return 1.0 - dot(d, d) * 1.1; }
 """
@@ -31,7 +35,7 @@ float vignette(vec2 uv) { vec2 d = uv - 0.5; return 1.0 - dot(d, d) * 1.1; }
 float hexDist(vec2 p) { p = abs(p); return max(dot(p, normalize(vec2(1.0, 1.732))), p.x); }
 void main() {
     float s = min(uRes.x, uRes.y);
-    vec2 p = (gl_FragCoord.xy - 0.5 * uRes) / s;
+    vec2 p = (FC - 0.5 * uRes) / s;
     p.x += uPar * 0.35;
     p.y += uParY * 0.35;
     vec2 g = p * 9.0;
@@ -64,7 +68,7 @@ float glyph(vec2 cell, vec2 f, float t) {
 }
 void main() {
     float cw = max(uRes.x / 34.0, 10.0);
-    vec2 fc = gl_FragCoord.xy + vec2(uPar * uRes.x * 0.25, uParY * uRes.y * 0.2);
+    vec2 fc = FC + vec2(uPar * uRes.x * 0.25, uParY * uRes.y * 0.2);
     vec2 grid = vec2(cw, cw * 1.5);
     vec2 cell = floor(fc / grid);
     vec2 f = fract(fc / grid);
@@ -85,14 +89,14 @@ void main() {
     private const val HORIZON = HEAD + """
 void main() {
     float s = min(uRes.x, uRes.y);
-    vec2 p = (gl_FragCoord.xy - vec2(0.5 * uRes.x, 0.42 * uRes.y)) / s;
+    vec2 p = (FC - vec2(0.5 * uRes.x, 0.42 * uRes.y)) / s;
     p.x += uPar * 0.3;
     p.y += uParY * 0.1;
     vec3 col = uBg;
     if (p.y < 0.0) {
         float z = 0.25 / -p.y;
         vec2 w = vec2(p.x * z, z + uTime * 0.6);
-        vec2 l = abs(fract(w * 1.2) - 0.5) / (fwidth(w * 1.2) * 1.8);
+        vec2 l = abs(fract(w * 1.2) - 0.5) / (fwidth(w * 1.2) * 1.8 * uScale); // same line width on screen at any buffer scale
         float line = 1.0 - min(min(l.x, l.y), 1.0);
         float fade = smoothstep(0.0, 0.25, -p.y);
         col += uAccent * line * fade * 1.1;
@@ -105,7 +109,7 @@ void main() {
         col = mix(col, uAccent * (0.55 + 0.45 * p.y / 0.36), sun * clamp(stripes, 0.0, 1.0));
         col += uAccent * 0.18 * exp(-r * 5.0);
         col += uAccent * 0.12 * exp(-p.y * 22.0);
-        vec2 sc = floor(gl_FragCoord.xy / 3.0);
+        vec2 sc = floor(FC / 3.0);
         float star = step(0.9975, hash(sc)) * (0.5 + 0.5 * sin(uTime * 2.0 + hash(sc) * 40.0));
         col += vec3(star) * 0.6 * (1.0 - sun);
     }
@@ -119,7 +123,7 @@ void main() {
     vec3 col = uBg;
     for (int i = 0; i < 3; i++) {
         float layer = float(i) + 1.0;
-        vec2 fc = gl_FragCoord.xy + vec2(uPar * uRes.x * 0.1 * layer, uTime * 6.0 * layer + uParY * uRes.y * 0.1 * layer);
+        vec2 fc = FC + vec2(uPar * uRes.x * 0.1 * layer, uTime * 6.0 * layer + uParY * uRes.y * 0.1 * layer);
         float cell = 26.0 / layer * 1.5;
         vec2 id = floor(fc / cell);
         vec2 f = fract(fc / cell) - 0.5;
@@ -129,7 +133,7 @@ void main() {
         float star = step(0.93, h) * smoothstep(0.08 * layer * 0.6, 0.0, d);
         col += mix(vec3(0.9), uAccent, 0.6) * star * (0.55 + 0.3 * layer);
     }
-    float n = hash(floor(gl_FragCoord.xy / 2.0) + floor(uTime * 12.0));
+    float n = hash(floor(FC / 2.0) + floor(uTime * 12.0));
     col += uAccent * (n - 0.5) * 0.025;
     float line = smoothstep(0.004, 0.0, abs(fract(vUv.y * 3.0 - uTime * 0.03) - 0.5) * 0.02);
     col += uAccent * line * 0.03;
@@ -201,6 +205,15 @@ void main() {
     col = mix(col, col * (0.75 + 0.25 * uAccent), 0.25);
     frag = vec4(col, 1.0);
 }
+"""
+
+    /** Upscales the off-screen buffer of a procedural scene to the window (bilinear). */
+    const val BLIT = """#version 300 es
+precision mediump float;
+in vec2 vUv;
+out vec4 frag;
+uniform sampler2D uTex;
+void main() { frag = vec4(texture(uTex, vUv).rgb, 1.0); }
 """
 
     fun fragment(scene: Scene): String = when (scene) {

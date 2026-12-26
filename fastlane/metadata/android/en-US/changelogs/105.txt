@@ -1,0 +1,5 @@
+• Aetheris notifications open their conversation, and no double notifications when the Aetheris app is installed
+• New Aetheris status widget on the home screen (active agents, usage)
+• Reset look asks first and can be undone
+• Chat sheet and answer card follow the Aetheris app's style
+• Reconnects right after re-pairing

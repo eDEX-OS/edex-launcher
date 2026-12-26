@@ -11,6 +11,36 @@
     <uses-sdk tools:overrideLibrary="com.kieronquinn.app.smartspacer.sdk,com.kieronquinn.app.smartspacer.sdk.client" />
 
     <application>
+        <!-- eDEX desktop: the home screen on external (connected) displays. Picked by the system as the
+             SECONDARY_HOME of the default home app's package (RootWindowContainer.resolveSecondaryHomeActivity)
+             unless the device sets config_useSystemProvidedLauncherForSecondary. Must NOT be singleTask or
+             singleInstance: the system needs one instance per display. Own task affinity so it never joins the
+             phone launcher's task. The SECONDARY_HOME filter lives on the alias so the setting can switch it
+             off (PackageManager component state) without touching the activity itself. -->
+        <activity
+            android:name=".edex.desktop.EdexDesktopActivity"
+            android:exported="false"
+            android:label="eDEX desktop"
+            android:launchMode="singleTop"
+            android:taskAffinity="${applicationId}.desktop"
+            android:excludeFromRecents="true"
+            android:resizeableActivity="true"
+            android:stateNotNeeded="true"
+            android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|density|keyboard|keyboardHidden|navigation|uiMode"
+            android:theme="@style/Theme.Edex.Desktop"
+            android:windowSoftInputMode="adjustResize" />
+        <activity-alias
+            android:name=".edex.desktop.EdexSecondaryHome"
+            android:exported="true"
+            android:enabled="true"
+            android:label="eDEX desktop"
+            android:targetActivity=".edex.desktop.EdexDesktopActivity">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.SECONDARY_HOME" />
+                <category android:name="android.intent.category.DEFAULT" />
+            </intent-filter>
+        </activity-alias>
         <!-- eDEX: Aetheris fallback chat sheet (surface launcher-chat) -->
         <activity
             android:name=".edex.aetheris.AetherisChatActivity"

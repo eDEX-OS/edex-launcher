@@ -1,0 +1,6 @@
+First release of eDEX Launcher, based on Kvaesitso 1.42.2.
+• eDEX looks: Hybrid, Classic, Modern, Minimal and Stock
+• 13 colour themes shared with the eDEX desktop
+• Procedural live backgrounds tinted with your theme
+• Icon packs, or icons tinted in the theme's accent colour
+• Optional Aetheris pairing: ask from the search bar

@@ -1,11 +1,14 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 // Test tool, not shipped. Make laptop.p12 with keytool (EC secp256r1, alias laptop, storepass changeit), then:
-//   java [-Ddrop=20000] [-Dport=47820] [-Drelay=wss://…] FakeLaptop.java   (prints the pairing URI; the emulator reaches it at 10.0.2.2)
+//   java [-Ddrop=20000] [-Dport=47820] [-Drelay=wss://…] [-Dbt=AA:BB:…|auto] [-Dpsm=N] FakeLaptop.java   (prints the pairing URI; the emulator reaches it at 10.0.2.2)
+//   -Dbt/-Dpsm: the Bluetooth side (tools/bt_fake_laptop.py tunnels BT links to this port): `bt=` in the URI and
+//   link.candidates. The pair id is written to ./pair_id on pairing and deleted on unpair (bt_fake_laptop.py
+//   advertises only while it exists). Like edex-linkd, lan stays the active link while it is up; bt is standby.
 //   Commands, one per line, appended to ./cmd: clip <text> | ring true/false | dismiss <key> |
 //   action <key> <id> [text] | media | mediaseek | mediapause | mediaoff | file <path> | slow <ms> | cancel |
 //   dropat <bytes> | drop | threads | messages <thread> | read <thread> | sms <number> <text> | fileget <ref> |
 //   laptop <battery|null> <charging> |
-//   p2preq (link.p2p.request hotspot) | p2poffer <host> (link.p2p.offer p2p) | p2pclose | p2pcand <host> (candidates
+//   p2preq (link.p2p.request hotspot) | p2poffer <host> [ssid pass [freq]] (link.p2p.offer p2p; prints the answer time) | p2pclose | p2pcand <host> (candidates
 //   with a p2p list) | revoke (pair.revoke) | mctl <id> <action> [pos] (media.control to the phone).
 //   lastRx/nextSeq persist in ./state (like edex-linkd's SQLite), so a restart resumes the session. Lines are timestamped.
 //   Prints POLICY lines for every link.policy (v1.2 adaptive keepalive).
@@ -31,10 +34,23 @@ public class FakeLaptop {
     static int dropAfterMs = Integer.getInteger("drop", 0);
     static volatile OutputStream activeOut;
     static volatile Socket activeSock;
+    static volatile String activeKind;
+    /** -Dbt=auto: the address/PSM bt_fake_laptop.py wrote to ./bt_addr and ./bt_psm. */
+    static String btAddr() { String v = System.getProperty("bt"); return "auto".equals(v) ? readTrim("bt_addr") : v; }
+    static int btPsm() { if ("auto".equals(System.getProperty("bt"))) try { return Integer.parseInt(readTrim("bt_psm")); } catch (Exception e) { return 0; } return Integer.getInteger("psm", 0); }
+    static String readTrim(String f) { try { return new String(java.nio.file.Files.readAllBytes(new File(f).toPath())).trim(); } catch (IOException e) { return null; } }
+    /** Authenticated links by kind (after hello): {out, socket}. lan is preferred as the active link. */
+    static final Map<String, Object[]> links = new LinkedHashMap<>();
+    static synchronized void useLink(String kind) throws IOException {
+        Object[] l = links.get(kind); if (l == null) return;
+        activeOut = (OutputStream) l[0]; activeSock = (Socket) l[1]; activeKind = kind;
+        send(activeOut, "{\"t\":\"link.use\",\"b\":{\"link\":\"" + kind + "\"}}");
+        System.out.println("ACTIVE " + kind + " (links " + links.keySet() + ")");
+    }
     static Map<String, String[]> offers = new HashMap<>(); // xfer_id -> {name,size,sha}
     static Map<String, Long> received = new HashMap<>();
     static File outFile; static String outId; static long dropAt = -1; static long phoneHas = -1;
-    static volatile long slowMs = 0; static volatile String cancelled;
+    static volatile long p2pOfferAt = 0; static volatile long slowMs = 0; static volatile String cancelled;
 
     static String b64(byte[] b) { return Base64.getUrlEncoder().withoutPadding().encodeToString(b); }
     static byte[] sha(byte[]... parts) throws Exception { MessageDigest d = MessageDigest.getInstance("SHA-256"); for (byte[] p : parts) d.update(p); return d.digest(); }
@@ -60,7 +76,8 @@ public class FakeLaptop {
         SSLParameters p = ss.getSSLParameters(); p.setProtocols(new String[]{"TLSv1.3"}); p.setNeedClientAuth(true);
         p.setApplicationProtocols(new String[]{"edexlink/1"}); ss.setSSLParameters(p);
         String uri = "edexlink://pair?v=1&id=" + DEVICE_ID + "&n=Fake%20laptop&fp=" + laptopFp + "&c=" + CODE + "&p=" + PORT + "&h=10.0.2.2"
-            + (System.getProperty("relay") != null ? "&r=" + URLEncoder.encode(System.getProperty("relay"), "UTF-8") : "");
+            + (System.getProperty("relay") != null ? "&r=" + URLEncoder.encode(System.getProperty("relay"), "UTF-8") : "")
+            + (btAddr() != null ? "&bt=" + URLEncoder.encode(btAddr(), "UTF-8") : "");
         System.out.println("URI " + uri); System.out.flush();
         new Thread(FakeLaptop::commands).start();
         while (true) { Socket s = ss.accept(); new Thread(() -> handle((SSLSocket) s)).start(); }
@@ -118,11 +135,13 @@ public class FakeLaptop {
                         case "dropat": dropAt = Long.parseLong(a[1]); break;
                         case "drop": if (activeSock != null) activeSock.close(); break;
                         case "p2preq": send(activeOut, "{\"t\":\"link.p2p.request\",\"b\":{\"mode\":\"hotspot\"}}"); break;
-                        case "p2poffer": send(activeOut, "{\"t\":\"link.p2p.offer\",\"b\":{\"mode\":\"p2p\",\"ssid\":\"DIRECT-fk-eDEX\",\"passphrase\":\"fakepass123\",\"freq\":2437,\"host\":\"" + a[1] + "\",\"port\":" + PORT + "}}"); break;
+                        case "p2poffer": { String[] r = a[1].split(" "); // <host> [ssid passphrase [freq]] (defaults: tools/p2ppeer's group)
+                            p2pOfferAt = System.currentTimeMillis();
+                            send(activeOut, "{\"t\":\"link.p2p.offer\",\"b\":{\"mode\":\"p2p\",\"ssid\":\"" + (r.length > 1 ? r[1] : "DIRECT-fk-eDEX") + "\",\"passphrase\":\"" + (r.length > 2 ? r[2] : "fakepass123") + "\",\"freq\":" + (r.length > 3 ? r[3] : "2437") + ",\"host\":\"" + r[0] + "\",\"port\":" + PORT + "}}"); break; }
                         case "p2pclose": send(activeOut, "{\"t\":\"link.p2p.close\",\"b\":{}}"); break;
                         case "p2pcand": send(activeOut, "{\"t\":\"link.candidates\",\"b\":{\"lan\":[{\"host\":\"10.0.2.2\",\"port\":" + PORT + "}],\"p2p\":[{\"host\":\"" + a[1] + "\",\"port\":" + PORT + "}]}}"); break;
                         case "mctl": { String[] r = a[1].split(" "); reliable("media.control", "{\"id\":\"" + r[0] + "\",\"action\":\"" + r[1] + "\",\"position_ms\":" + (r.length > 2 ? r[2] : "null") + "}"); break; }
-                        case "revoke": reliable("pair.revoke", "{}"); break;
+                        case "revoke": reliable("pair.revoke", "{}"); new File("pair_id").delete(); break;
                     }
                 }
             } catch (Exception e) { System.out.println("cmd error: " + e); }
@@ -135,7 +154,7 @@ public class FakeLaptop {
             while (off < all.length) {
                 if (id.equals(cancelled)) { System.out.println("file send stopped (cancelled) at " + off); return; }
                 if (slowMs > 0) Thread.sleep(slowMs);
-                int n = (int) Math.min(slowMs > 0 ? 65536 : 262144, all.length - off);
+                int n = (int) Math.min("bt".equals(activeKind) ? 16384 : slowMs > 0 ? 65536 : 262144, all.length - off); // §6.2: 16 KiB on bt
                 binary(out, "{\"xfer_id\":\"" + outId + "\",\"offset\":" + off + "}", all, (int) off, n);
                 off += n;
                 if (dropAt > 0 && off >= dropAt) { System.out.println("DROP mid-transfer at " + off); dropAt = -1; activeSock.close(); return; }
@@ -150,11 +169,14 @@ public class FakeLaptop {
 
     static void handle(SSLSocket s) {
         try {
+            s.setSoTimeout(60_000); // dead-link timer (edex-linkd follows keepalive_s; see link.policy below)
             s.startHandshake();
-            System.out.println("TLS ok alpn=" + s.getApplicationProtocol() + " proto=" + s.getSession().getProtocol() + " phoneFp=" + phoneFp);
+            System.out.println("TLS ok from " + s.getRemoteSocketAddress() + " alpn=" + s.getApplicationProtocol() + " proto=" + s.getSession().getProtocol() + " phoneFp=" + phoneFp);
             DataInputStream in = new DataInputStream(new BufferedInputStream(s.getInputStream()));
             OutputStream out = s.getOutputStream();
-            activeOut = out; activeSock = s;
+            if (links.isEmpty()) { activeOut = out; activeSock = s; }
+            String myKind = null;
+            try {
             long started = System.currentTimeMillis();
             boolean helloSeen = false;
             while (true) {
@@ -197,6 +219,8 @@ public class FakeLaptop {
                         byte[] lo = lf, hi = pf; if (Arrays.compareUnsigned(lf, pf) > 0) { lo = pf; hi = lf; }
                         String pairId = hex(sha(lo, hi));
                         lastRx = 0; nextSeq = 1; saveState(); // new pairing: fresh session counters
+                        try (FileWriter w = new FileWriter("pair_id")) { w.write(pairId); }
+                        System.out.println("PAIR_ID " + pairId);
                         send(out, "{\"t\":\"pair.result\",\"b\":{\"ok\":true,\"device_id\":\"" + DEVICE_ID + "\",\"name\":\"Fake laptop\",\"session\":\"" + session + "\",\"pair_id\":\"" + pairId + "\"}}");
                         break;
                     }
@@ -205,15 +229,20 @@ public class FakeLaptop {
                         send(out, "{\"t\":\"hello\",\"b\":{\"proto\":1,\"min_proto\":1,\"device_id\":\"" + DEVICE_ID + "\",\"name\":\"Fake laptop\",\"kind\":\"laptop\",\"app\":\"fake 1\",\"link\":\"" + field(json, "link") + "\",\"session\":\"" + session + "\",\"last_rx\":" + lastRx + ",\"features\":[\"status\",\"notif\",\"clip\",\"files\",\"find\",\"media\",\"calls\",\"texts\"]}}");
                         if (!session.equals(field(json, "session"))) System.out.println("SESSION MISMATCH (phone " + field(json, "session") + ")");
                         send(out, "{\"t\":\"link.candidates\",\"b\":{\"lan\":[{\"host\":\"10.0.2.2\",\"port\":" + PORT + "}]"
-                            + (System.getProperty("bt") != null ? ",\"bt\":{\"addr\":\"" + System.getProperty("bt") + "\"}" : "") + "}}");
-                        send(out, "{\"t\":\"link.use\",\"b\":{\"link\":\"" + field(json, "link") + "\"}}");
+                            + (btAddr() != null ? ",\"bt\":{\"addr\":\"" + btAddr() + "\",\"rfcomm_uuid\":\"8f3c0f5e-4c1a-4f2b-9d0e-6e1d2a7b3c10\",\"psm\":" + btPsm() + "}" : "") + "}}");
+                        myKind = field(json, "link");
+                        synchronized (FakeLaptop.class) {
+                            Object[] old = links.put(myKind, new Object[]{out, s});
+                            if (old != null && old[1] != s) try { ((Socket) old[1]).close(); } catch (IOException e) {}
+                            useLink(links.containsKey("lan") ? "lan" : myKind);
+                        }
                         if (outFile != null && phoneHas >= 0 && phoneHas < outFile.length()) { System.out.println("RESUME file from " + phoneHas); sendFileFrom(out, phoneHas); }
                         break;
                     }
                     case "ping": send(out, "{\"t\":\"pong\",\"b\":{\"n\":" + field(json, "n") + "}}"); break;
-                    case "link.policy": System.out.println("POLICY " + new java.util.Date() + " keepalive_s=" + field(json, "keepalive_s") + " bulk_max_bt_bytes=" + field(json, "bulk_max_bt_bytes")); break;
+                    case "link.policy": try { s.setSoTimeout((Integer.parseInt(field(json, "keepalive_s")) * 2 + 10) * 1000); } catch (Exception e) {} System.out.println("POLICY " + new java.util.Date() + " keepalive_s=" + field(json, "keepalive_s") + " bulk_max_bt_bytes=" + field(json, "bulk_max_bt_bytes")); break;
                     case "link.p2p.offer": System.out.println("PHONE P2P OFFER mode=" + field(json, "mode") + " ssid=" + field(json, "ssid") + " pass=" + field(json, "passphrase")); break;
-                    case "link.p2p.result": System.out.println("PHONE P2P RESULT ok=" + field(json, "ok") + " error=" + field(json, "error")); break;
+                    case "link.p2p.result": System.out.println("PHONE P2P RESULT ok=" + field(json, "ok") + " error=" + field(json, "error") + (p2pOfferAt > 0 ? " after " + (System.currentTimeMillis() - p2pOfferAt) + " ms (daemon gives up at 45000)" : "")); p2pOfferAt = 0; break;
                     case "link.p2p.close": System.out.println("PHONE P2P CLOSE"); break;
                     case "file.offer": {
                         String id = field(json, "xfer_id"); offers.put(id, new String[]{field(json, "name"), field(json, "size"), field(json, "sha256")});
@@ -223,8 +252,22 @@ public class FakeLaptop {
                     case "file.accept": phoneHas = Long.parseLong(field(json, "offset")); sendFileFrom(out, phoneHas); break;
                     case "file.progress": if (field(json, "xfer_id").equals(outId)) phoneHas = Long.parseLong(field(json, "received")); break;
                     case "file.done": System.out.println("PHONE file.done " + json); break;
+                    case "pair.revoke": System.out.println("PHONE pair.revoke: unpaired"); new File("pair_id").delete(); break;
                     case "file.cancel": cancelled = field(json, "xfer_id"); System.out.println("PHONE file.cancel " + cancelled); break;
                     default: break;
+                }
+            }
+            } finally {
+                if (myKind != null) synchronized (FakeLaptop.class) {
+                    Object[] l = links.get(myKind);
+                    if (l != null && l[1] == s) {
+                        links.remove(myKind);
+                        System.out.println("LINK DOWN " + myKind + " (links " + links.keySet() + ")");
+                        if (activeSock == s) {
+                            activeOut = null; activeSock = null;
+                            if (!links.isEmpty()) try { useLink(links.containsKey("lan") ? "lan" : links.keySet().iterator().next()); } catch (IOException e) {}
+                        }
+                    }
                 }
             }
         } catch (EOFException e) { System.out.println("link closed by phone");
