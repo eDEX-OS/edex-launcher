@@ -36,14 +36,21 @@ object DesktopDisplayWatcher : DisplayManager.DisplayListener {
 
     /**
      * External = a wired monitor (USB-C/DP/HDMI) or a developer overlay display; not the built-in screen, not a
-     * private or virtual display (screen recording, Android Auto) and not a Wi-Fi/cast display.
+     * private display (screen recording, Android Auto), not a Wi-Fi/cast display, unless it asks for system
+     * decorations.
      */
     fun isExternal(d: Display?): Boolean {
         if (d == null || d.displayId == Display.DEFAULT_DISPLAY) return false
         if ((d.flags and Display.FLAG_PRIVATE) != 0 || d.state == Display.STATE_OFF) return false
+        // A display that asks for system decorations wants a home/desktop, whatever its type (e.g. the
+        // emulator's multi-display screens are virtual ones with this flag).
+        if ((d.flags and FLAG_SHOULD_SHOW_SYSTEM_DECORATIONS) != 0) return true
         val type = displayType(d) ?: return true
         return type == TYPE_EXTERNAL || type == TYPE_OVERLAY
     }
+
+    /** Display.FLAG_SHOULD_SHOW_SYSTEM_DECORATIONS (@hide, 1 << 6). */
+    private const val FLAG_SHOULD_SHOW_SYSTEM_DECORATIONS = 1 shl 6
 
     // Display.getType() is @hide; read it reflectively, and if that's blocked fall back to the flag checks above.
     private const val TYPE_EXTERNAL = 2
