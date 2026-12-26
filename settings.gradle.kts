@@ -18,6 +18,7 @@ include(":app:ui")
 include(":edex:wallpaper")
 include(":edex:aetheris")
 include(":edex:link")
+include(":edex:linux")
 
 include(":core:base")
 include(":core:crashreporter")
