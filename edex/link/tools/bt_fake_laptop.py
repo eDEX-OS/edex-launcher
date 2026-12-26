@@ -230,6 +230,13 @@ class FakeLaptopBt:
 
     # ---- main --------------------------------------------------------------------------------------
     async def run(self):
+        # Ask netsim for a fixed controller address (its startup Chip message has an address field Bumble
+        # doesn't fill); otherwise netsim numbers chips and the address changes after every netsimd restart.
+        from bumble.transport import android_netsim as an
+        if not getattr(an, "_edex_patched", False):
+            orig = an.Chip
+            an.Chip = lambda **kw: orig(address=self.args.address, **kw)
+            an._edex_patched = True
         spec = f"android-netsim:name={self.args.name}"
         async with await open_transport(spec) as (source, sink):
             config = DeviceConfiguration(name=self.args.name, address=Address(self.args.address))
