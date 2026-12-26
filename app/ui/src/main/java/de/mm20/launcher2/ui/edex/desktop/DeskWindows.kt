@@ -28,6 +28,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.layout
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
@@ -121,7 +122,10 @@ fun DeskWindowFrame(
 ) {
     val density = LocalDensity.current
     val accent = if (focused) DeskStyle.accent else DeskStyle.line
-    val geomMod = if (win.maximized) Modifier.fillMaxSize()
+    val geomMod = if (win.minimized) Modifier.layout { m, c ->
+        m.measure(c.copy(minWidth = 0, minHeight = 0)); layout(0, 0) {}
+    }
+    else if (win.maximized) Modifier.fillMaxSize()
     else Modifier
         .offset { with(density) { IntOffset(win.x.dp.roundToPx(), win.y.dp.roundToPx()) } }
         .size(win.w.dp, win.h.dp)

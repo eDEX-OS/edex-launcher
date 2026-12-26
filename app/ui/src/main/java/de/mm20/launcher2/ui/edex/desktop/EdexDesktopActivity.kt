@@ -97,8 +97,8 @@ private fun Desktop(wm: DeskWindowManager, displayId: Int, fallback: Boolean) {
             wm.areaW = maxWidth.value
             wm.areaH = maxHeight.value
             GridBackdrop()
+            // Minimized windows stay composed (a terminal keeps its shell) but are neither placed nor drawn.
             for (win in wm.windows) {
-                if (win.minimized) continue
                 androidx.compose.runtime.key(win.id) {
                     DeskWindowFrame(win, wm, focused = wm.focused === win) {
                         DeskAppContent(win.app, displayId)
