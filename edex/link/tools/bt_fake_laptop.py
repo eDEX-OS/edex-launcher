@@ -233,6 +233,16 @@ class FakeLaptopBt:
                 elif a[0] == "drop":
                     await self.drop()
 
+    def pairing_config(self, conn):
+        # Like the Linux kernel for a BlueZ socket with require_authentication=false: follow the phone's lead
+        # (its IO capability response arrives first when it initiates): bond only if it bonds, MITM only if it
+        # asks for it (or --mitm).
+        req = getattr(conn, "pairing_peer_authentication_requirements", None)
+        bonding = True if req is None else req >= 0x02
+        mitm = self.args.mitm or (req is not None and bool(req & 0x01))
+        log(f"PAIRING config for {conn.peer_address}: phone auth_req={req} -> bonding={bonding} mitm={mitm}")
+        return PairingConfig(sc=True, mitm=mitm, bonding=bonding, delegate=Delegate())
+
     # ---- main --------------------------------------------------------------------------------------
     async def run(self):
         # Ask netsim for a fixed controller address (its startup Chip message has an address field Bumble
@@ -252,7 +262,7 @@ class FakeLaptopBt:
             device.classic_sc_enabled = True
             device.classic_ssp_enabled = True
             device.keystore = JsonKeyStore(namespace=None, filename=self.args.keystore)
-            device.pairing_config_factory = lambda conn: PairingConfig(sc=True, mitm=self.args.mitm, bonding=True, delegate=Delegate())
+            device.pairing_config_factory = self.pairing_config
 
             # GATT: {"v":1,"psm":N} (filled in once the PSM is known).
             self.char = gatt.Characteristic(
