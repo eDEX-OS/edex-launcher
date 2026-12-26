@@ -129,7 +129,7 @@ class LinkManager(
             val peer = store.peer.value ?: return false
             _state.value = LinkState.Connecting("p2p")
             val t = timeoutMs.coerceIn(500, Int.MAX_VALUE.toLong()).toInt()
-            return runCatching { session.attach(TcpDialer.dial(LinkTls(identity, peer.fp), "p2p", host, port, timeoutMs = minOf(4000, t), handshakeMs = t)); true }
+            return runCatching { session.attach(TcpDialer.dial(LinkTls(identity, peer.fp), "p2p", host, port, timeoutMs = minOf(4000, t), handshakeMs = minOf(5_000, t))); true }
                 .onFailure { Log.d("EdexLink", "p2p $host: ${it.message}") }.getOrDefault(false).also { publish() }
         }
         override fun hasLink() = session.has("p2p")

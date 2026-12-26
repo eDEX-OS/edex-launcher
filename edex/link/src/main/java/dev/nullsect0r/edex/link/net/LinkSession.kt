@@ -96,8 +96,10 @@ class LinkSession(
      * Throws if the laptop's hello is missing or incompatible.
      */
     fun attach(conn: LinkConnection) {
-        conn.send(hello(conn.link))
-        val first = conn.readFrame()
+        val first = try {
+            conn.send(hello(conn.link))
+            conn.readFrame()
+        } catch (e: Exception) { conn.close(); throw e } // e.g. the hello read timed out: don't leak the socket
         val h = (first as? Frame.Json)?.envelope?.takeIf { it.t == "hello" } ?: run { conn.close(); error("no hello") }
         val proto = minOf(Link.PROTO.toLong(), h.b["proto"]?.jsonPrimitive?.longOrNull ?: 1)
         val peerMin = h.b["min_proto"]?.jsonPrimitive?.longOrNull ?: 1

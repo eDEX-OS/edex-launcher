@@ -37,14 +37,21 @@ object TcpDialer {
      * but never answers would otherwise block the caller forever); LinkSession.attach clears it after the hello.
      */
     fun dial(tls: LinkTls, link: String, host: String, port: Int, timeoutMs: Int = 4000, network: android.net.Network? = null,
-             handshakeMs: Int = HANDSHAKE_MS): LinkConnection {
+             handshakeMs: Int = HANDSHAKE_MS): LinkConnection =
+        open(link, host, port, timeoutMs, handshakeMs, { s -> network?.let { n -> runCatching { n.bindSocket(s) } } }) {
+            tls.overSocket(it, host, port)
+        }
+
+    /** The socket part of [dial], with the TLS layer as [wrap] (tests wrap without TLS). */
+    internal fun open(link: String, host: String, port: Int, timeoutMs: Int, handshakeMs: Int,
+                      bind: (Socket) -> Unit = {}, wrap: (Socket) -> Socket): LinkConnection {
         val plain = Socket()
         try {
-            network?.let { n -> runCatching { n.bindSocket(plain) } }
+            bind(plain)
             plain.connect(InetSocketAddress(host, port), timeoutMs)
             plain.tcpNoDelay = true
             plain.soTimeout = handshakeMs
-            val s = tls.overSocket(plain, host, port)
+            val s = wrap(plain)
             return LinkConnection(link, s.inputStream, s.outputStream, s, handshakeSocket = plain)
         } catch (e: Exception) {
             runCatching { plain.close() }
