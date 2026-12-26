@@ -142,7 +142,7 @@ def wifi(on):
 def notif():
     counters["notif_posted"] += 1
     n = counters["notif_posted"]
-    sh(f"cmd notification post -S bigtext -t 'soak{n}' soak{n % 7} 'soak body {n}'")
+    sh(f"su 2000 cmd notification post -S bigtext -t 'soak{n}' soak{n % 7} 'soak body {n}'")
     event("notif_post", f"soak{n}")
 
 
