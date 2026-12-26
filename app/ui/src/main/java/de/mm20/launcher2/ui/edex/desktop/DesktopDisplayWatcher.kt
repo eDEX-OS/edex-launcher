@@ -26,8 +26,11 @@ object DesktopDisplayWatcher : DisplayManager.DisplayListener {
         if (appContext != null) return
         runCatching {
             val app = context.applicationContext
-            app.getSystemService(DisplayManager::class.java).registerDisplayListener(this, handler)
+            val dm = app.getSystemService(DisplayManager::class.java)
+            dm.registerDisplayListener(this, handler)
             appContext = app
+            // A monitor that was already connected when the launcher (re)started: same check as for a new one.
+            for (d in dm.displays) if (isExternal(d)) onDisplayAdded(d.displayId)
         }.onFailure { Log.w(TAG, "display listener not registered", it) }
     }
 
