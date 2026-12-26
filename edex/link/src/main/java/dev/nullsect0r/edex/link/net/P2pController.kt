@@ -82,8 +82,6 @@ class P2pController(
     private val minDialMs: Long = 8_000,
     /** One dial's own cap (connect + TLS + hello), cut to what's left of the budget. */
     private val dialTimeoutMs: Long = 10_000,
-<<<<<<< HEAD
-=======
     /**
      * After a failed join / dial / hotspot, the same kind of attempt is refused (ok:false) for this long. The
      * laptop forgets a phone's link.p2p.close at once and retries on its next bulk plan (every second while a
@@ -105,7 +103,6 @@ class P2pController(
     private val staleCloseMs: Long = 3_000,
     /** [raiseForBulk] waits this long for the laptop's own offer/request before raising the hotspot itself. */
     private val laptopFirstMs: Long = 5_000,
->>>>>>> main
 ) {
     enum class Mode { Idle, Joining, Group, HotspotStarting, Hotspot, Closing }
 
@@ -178,13 +175,6 @@ class P2pController(
         if (groupBackedOff()) return@withLock result(false, "Wi-Fi Direct failed recently")
         if (this.mode != Mode.Idle) teardown(sendClose = false)
         this.mode = Mode.Joining
-<<<<<<< HEAD
-        // The join must leave time for at least one dial inside the budget, or the answer comes too late.
-        val err = withTimeoutOrNull((deadline - minDialMs - host.nowMs()).coerceAtLeast(1)) {
-            radio.joinGroup(ssid, pass, b["freq"]?.jsonPrimitive?.intOrNull, addr) ?: ""
-        } ?: "Wi-Fi Direct join timed out"
-        if (err.isNotEmpty()) { teardown(sendClose = false); return@withLock result(false, err) }
-=======
         val err = try {
             // The join must leave time for at least one dial inside the budget, or the answer comes too late.
             // Wrapped: joinGroup's null means "joined", withTimeoutOrNull's null means "timed out".
@@ -197,7 +187,6 @@ class P2pController(
             e.message ?: e.javaClass.simpleName
         }
         if (err != null) { failGroup(); teardown(sendClose = false); return@withLock result(false, err) }
->>>>>>> main
         this.mode = Mode.Group
         upSinceMs = host.nowMs()
         sessionStartMs = upSinceMs
@@ -354,17 +343,12 @@ class P2pController(
             for ((h, p) in list) {
                 // Each dial is capped by what's left, so the answer still beats the laptop's setup timeout.
                 val left = deadlineMs - host.nowMs()
-<<<<<<< HEAD
-                if (left < MIN_DIAL_LEFT_MS) return false
-                if (host.dial(h, p, minOf(dialTimeoutMs, left))) return true
-=======
                 if (left < MIN_DIAL_LEFT_MS) return host.hasLink()
                 val cap = minOf(dialTimeoutMs, left)
                 val ok = try { withTimeoutOrNull(cap) { host.dial(h, p, cap) } ?: false }
                     catch (e: CancellationException) { throw e } catch (e: Exception) { false }
                 // A dial that finished after its timeout may still have attached the link.
                 if (ok || host.hasLink()) return true
->>>>>>> main
             }
             if (attempt < dialAttempts - 1) {
                 if (host.nowMs() + dialSpacingMs >= deadlineMs) return false
@@ -374,15 +358,6 @@ class P2pController(
         return false
     }
 
-<<<<<<< HEAD
-    private companion object {
-        /** Less than this left: a dial can't finish TCP + TLS + hello; answer instead. */
-        const val MIN_DIAL_LEFT_MS = 1_000L
-    }
-
-    private fun teardown(sendClose: Boolean) {
-        val was = mode
-=======
     /**
      * Ends the session. [sendClose]: tell the laptop, before anything goes down. [graceful] (with a p2p link
      * up): leave the link and the radio up for [closeGraceMs] so the laptop reads the close before it sees the
@@ -400,7 +375,6 @@ class P2pController(
             mode = Mode.Closing
             return
         }
->>>>>>> main
         host.closeLink()
         when (was) {
             Mode.Group, Mode.Joining -> radio.leaveGroup()
