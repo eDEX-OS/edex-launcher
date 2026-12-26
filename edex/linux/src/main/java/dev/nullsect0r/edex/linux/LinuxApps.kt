@@ -5,7 +5,10 @@ package dev.nullsect0r.edex.linux
 import android.annotation.SuppressLint
 import android.content.Context
 import android.graphics.Rect
+import kotlinx.coroutines.async
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.yield
 import kotlinx.coroutines.flow.filterNotNull
 import kotlinx.coroutines.flow.onStart
 import kotlinx.serialization.json.Json
@@ -84,9 +87,18 @@ object LinuxApps {
         val s = status()
         if (!s.readyForCommands) return "Termux isn't set up for eDEX yet"
         if (!s.x11.installed) return "Termux:X11 isn't installed"
-        client.fire(RunCommandSpec(EdexHelpers.RUN, listOf(app.id), label = "eDEX: run ${app.id}"))?.let { return it }
-        // Open the window right away: Termux:X11 keeps the X server's connection pending until its window exists.
-        return X11WindowLauncher.open(ctx, app.tag, displayId, bounds)
+        return coroutineScope {
+            val run = async { client.run(RunCommandSpec(EdexHelpers.RUN, listOf(app.id), label = "eDEX: run ${app.id}"), 20_000) }
+            // Open the window right away (still inside the user's tap): Termux:X11 keeps the X server's connection
+            // pending until its window exists. edex-run itself returns within a second or two.
+            yield()
+            X11WindowLauncher.open(ctx, app.tag, displayId, bounds)?.let { run.cancel(); return@coroutineScope it }
+            val r = run.await()
+            if (r.ok) null else {
+                X11WindowLauncher.close(ctx, app.tag)
+                r.describe()
+            }
+        }
     }
 
     /** Closes one app's window and stops its X server. */
