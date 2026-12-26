@@ -284,7 +284,8 @@ class FakeLaptopBt:
                                                c.on("pairing", lambda keys: log(f"BONDED {c.peer_address}")),
                                                c.on("pairing_failure", lambda r: log(f"PAIRING FAILED {c.peer_address} {r}"))))
             await device.power_on()
-            await device.set_discoverable(True)
+            # edex-linkd never makes the adapter discoverable (a classic inquiry finds nothing); --discoverable to try.
+            await device.set_discoverable(self.args.discoverable)
             await device.set_connectable(True)
             addr = str(device.public_address).split("/")[0]
             # netsim hands out the controller address (it changes between runs): FakeLaptop -Dbt=auto reads these.
@@ -307,6 +308,7 @@ def main():
     p.add_argument("--no-rfcomm", action="store_true")
     p.add_argument("--no-l2cap", action="store_true")
     p.add_argument("--no-advert", action="store_true")
+    p.add_argument("--discoverable", action="store_true", help="classic discoverable (edex-linkd isn't)")
     p.add_argument("--mitm", action="store_true", help="demand MITM (numeric comparison) on every pairing")
     args = p.parse_args()
     while True:

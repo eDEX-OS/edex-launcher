@@ -188,7 +188,12 @@ class LinkManager(
                 android.bluetooth.BluetoothAdapter.ACTION_STATE_CHANGED -> {
                     // The adapter's scans die when Bluetooth goes off: register again once it's back on.
                     when (intent.getIntExtra(android.bluetooth.BluetoothAdapter.EXTRA_STATE, -1)) {
-                        android.bluetooth.BluetoothAdapter.STATE_ON -> BlePresence.start(context)
+                        android.bluetooth.BluetoothAdapter.STATE_ON -> {
+                            BlePresence.start(context)
+                            // Bluetooth just came on: one dial now instead of waiting out the blind-dial interval
+                            // (a laptop that doesn't advertise over BLE would otherwise wait up to 10 min).
+                            lastBlindBtMs = 0L
+                        }
                         android.bluetooth.BluetoothAdapter.STATE_OFF -> BlePresence.adapterOff()
                     }
                     wake.trySend(Unit)
