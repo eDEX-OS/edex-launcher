@@ -30,6 +30,9 @@ import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.rememberCoroutineScope
+import dev.nullsect0r.edex.linux.LinuxApps
+import kotlinx.coroutines.launch
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -53,26 +56,6 @@ class DeskAppEntry(
     val user: UserHandle,
     val icon: ImageBitmap?,
 )
-
-/**
- * Hook for "Linux apps" (Termux + Termux:X11 + proot Debian, one Termux:X11 window per app). The `edex/linux`
- * module (branch `linux-bridge`) provides `LinuxApps.list(): Flow<List<LinuxApp>>`, `launch(app, displayId, bounds)`
- * and `stopAll()`; once it lands, an adapter registers itself as [DeskLinuxBridge.source]. Until then the Linux tab
- * explains that Linux apps aren't set up.
- */
-interface DeskLinuxSource {
-    data class App(val id: String, val name: String, val icon: ImageBitmap?)
-    /** Termux + Termux:X11 present and the Linux environment set up. */
-    fun available(context: Context): Boolean
-    fun list(context: Context): kotlinx.coroutines.flow.Flow<List<App>>
-    /** Starts [app]; its Termux:X11 window opens on [displayId] within [bounds] (display px). */
-    fun launch(context: Context, app: App, displayId: Int, bounds: android.graphics.Rect?): Boolean
-    fun stopAll(context: Context)
-}
-
-object DeskLinuxBridge {
-    @Volatile var source: DeskLinuxSource? = null
-}
 
 private enum class AppTab { Android, Linux }
 
@@ -147,7 +130,7 @@ fun AppsWindow(displayId: Int) {
                     }
                 }
             }
-            AppTab.Linux -> LinuxTab(displayId, query)
+            AppTab.Linux -> LinuxTab(displayId, query) { status = it }
         }
         status?.let { BasicText(it, Modifier.padding(top = 4.dp), style = DeskStyle.label) }
     }
@@ -169,33 +152,54 @@ private fun AppCell(app: DeskAppEntry, onClick: () -> Unit) {
     }
 }
 
+/**
+ * Linux apps (edex/linux: Termux + Termux:X11 + proot Debian). Each app is its own Termux:X11 window, started on
+ * this display; Termux:X11 relaunches tagged windows itself, so the bounds may not stick (the display does).
+ */
 @Composable
-private fun LinuxTab(displayId: Int, query: String) {
+private fun LinuxTab(displayId: Int, query: String, onStatus: (String) -> Unit) {
     val context = LocalContext.current
-    val src = DeskLinuxBridge.source
-    if (src == null || !src.available(context)) {
+    val linux = remember { LinuxApps.init(context) }
+    val ready = remember { linux.supported() && linux.status().readyForCommands }
+    if (!ready) {
         BasicText(
-            "Linux apps are not set up yet.\nThis tab will list desktop apps from a Linux environment " +
-                "(Termux + Termux:X11 + Debian) and open each one as a window on this display.",
+            if (!linux.supported()) "Linux apps aren't available in this build."
+            else "Linux apps are not set up yet.\nSet them up in eDEX Launcher settings → Integrations → Linux apps " +
+                "(Termux + Termux:X11 + Debian); each app then opens as a window on this display.",
             style = DeskStyle.body.copy(color = DeskStyle.dim),
         )
         return
     }
-    val entries by remember(src) { src.list(context) }.collectAsState(emptyList())
+    val scope = rememberCoroutineScope()
+    val entries by remember { linux.list() }.collectAsState(emptyList())
+    LaunchedEffect(Unit) { linux.refresh()?.let(onStatus) }
     val shown = if (query.isBlank()) entries else entries.filter { it.name.contains(query.trim(), ignoreCase = true) }
+    if (shown.isEmpty()) BasicText("no Linux apps found", style = DeskStyle.label)
     LazyVerticalGrid(GridCells.Adaptive(96.dp), Modifier.fillMaxSize()) {
-        items(shown, key = { it.id }) { e ->
+        items(shown, key = { it.id }) { app ->
+            val icon = remember(app.iconPng) {
+                app.iconPng?.let { b64 ->
+                    runCatching {
+                        val bytes = android.util.Base64.decode(b64, android.util.Base64.DEFAULT)
+                        android.graphics.BitmapFactory.decodeByteArray(bytes, 0, bytes.size)?.asImageBitmap()
+                    }.getOrNull()
+                }
+            }
             Column(
                 Modifier.clickable {
                     val dm = context.resources.displayMetrics
-                    src.launch(context, e, displayId, DesktopLaunch.nextBounds(dm.widthPixels, dm.heightPixels))
+                    val bounds = DesktopLaunch.nextBounds(dm.widthPixels, dm.heightPixels)
+                    scope.launch {
+                        val err = linux.launch(app, displayId, bounds)
+                        onStatus(err ?: "started ${app.name}")
+                    }
                 }.padding(6.dp),
                 horizontalAlignment = Alignment.CenterHorizontally,
             ) {
-                if (e.icon != null) Image(e.icon, e.name, Modifier.size(44.dp))
+                if (icon != null) Image(icon, app.name, Modifier.size(44.dp))
                 else Box(Modifier.size(44.dp).background(DeskStyle.accentFaint))
                 Spacer(Modifier.height(4.dp))
-                BasicText(e.name, style = DeskStyle.label.copy(color = DeskStyle.text, textAlign = TextAlign.Center), maxLines = 2)
+                BasicText(app.name, style = DeskStyle.label.copy(color = DeskStyle.text, textAlign = TextAlign.Center), maxLines = 2)
             }
         }
     }

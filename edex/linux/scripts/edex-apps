@@ -1,0 +1,122 @@
+#!/data/data/com.termux/files/usr/bin/bash
+# SPDX-License-Identifier: AGPL-3.0-or-later
+# edex-apps [--json] [--page N] [--page-size K]: lists the container's desktop apps (.desktop files, read straight
+# from the rootfs: no proot start). --json prints one page for eDEX Launcher:
+#   {"v":1,"page":0,"pages":3,"total":20,"apps":[{"id","name","tag","comment","categories":[],"icon":"<base64 png>"}]}
+# Pages keep the output far below Termux's 100 KB RUN_COMMAND result limit. Icons: 48 px PNG (SVG rendered with
+# rsvg-convert), cached in ~/.edex/cache/icons; icons over 24 KB are left out.
+set -euo pipefail
+# shellcheck source=edex-common.sh
+. "$HOME/.edex/lib/edex-common.sh"
+
+json=0 page=0 size=8
+while [ $# -gt 0 ]; do
+    case "$1" in
+        --json) json=1 ;;
+        --page) page="${2:?}"; shift ;;
+        --page-size) size="${2:?}"; shift ;;
+        *) edex_die "unknown option $1" ;;
+    esac
+    shift
+done
+if ! [[ "$page" =~ ^[0-9]+$ && "$size" =~ ^[0-9]+$ ]] || [ "$size" -lt 1 ]; then edex_die "bad --page/--page-size"; fi
+[ "$size" -le 50 ] || size=50
+ICON_MAX=24576
+
+rootfs=$(edex_rootfs)
+if [ -z "$rootfs" ]; then
+    [ "$json" = 1 ] && echo '{"v":1,"page":0,"pages":1,"total":0,"apps":[]}'
+    exit 0
+fi
+
+# Resolves an Icon= value to a file inside the rootfs (absolute paths are container paths).
+find_icon() {
+    local icon="$1" s ext
+    [ -n "$icon" ] || return 1
+    if [[ "$icon" == /* ]]; then
+        [ -f "$rootfs$icon" ] && { printf '%s' "$rootfs$icon"; return 0; }
+        return 1
+    fi
+    for s in 48x48 64x64 32x32 scalable 128x128 96x96 256x256; do
+        for ext in png svg; do
+            local f="$rootfs/usr/share/icons/hicolor/$s/apps/$icon.$ext"
+            [ -f "$f" ] && { printf '%s' "$f"; return 0; }
+        done
+    done
+    for ext in png svg; do
+        [ -f "$rootfs/usr/share/pixmaps/$icon.$ext" ] && { printf '%s' "$rootfs/usr/share/pixmaps/$icon.$ext"; return 0; }
+    done
+    return 1
+}
+
+# Base64 PNG for an icon file (cached by path + mtime), or nothing.
+icon_b64() {
+    local f="$1" key cache out
+    mkdir -p "$EDEX_CACHE/icons"
+    key=$(printf '%s %s' "$f" "$(stat -c %Y "$f" 2>/dev/null)" | md5sum | cut -c1-16)
+    cache="$EDEX_CACHE/icons/$key.b64"
+    if [ ! -f "$cache" ]; then
+        case "$f" in
+            *.svg|*.svgz)
+                command -v rsvg-convert >/dev/null || return 0
+                out=$(mktemp "$TMPDIR/edex-icon.XXXXXX")
+                rsvg-convert -w 48 -h 48 -f png -o "$out" "$f" 2>/dev/null || { rm -f "$out"; : > "$cache"; return 0; } ;;
+            *.png) out="$f" ;;
+            *) : > "$cache"; return 0 ;;
+        esac
+        if [ "$(stat -c %s "$out")" -le "$ICON_MAX" ]; then base64 -w0 "$out" > "$cache"; else : > "$cache"; fi
+        [ "$out" = "$f" ] || rm -f "$out"
+    fi
+    cat "$cache"
+}
+
+# One line per app: id <TAB> desktop file, sorted by id, first directory wins.
+list_entries() {
+    local d f id
+    declare -A seen=()
+    while IFS= read -r d; do
+        [ -d "$d" ] || continue
+        for f in "$d"/*.desktop; do
+            [ -f "$f" ] || continue
+            id=$(basename "$f" .desktop)
+            edex_valid_id "$id" || continue
+            [ -n "${seen[$id]:-}" ] && continue
+            seen[$id]=1
+            [ "$(edex_desktop_key "$f" Type)" = Application ] || continue
+            case "$(edex_desktop_key "$f" NoDisplay)$(edex_desktop_key "$f" Hidden)" in *true*) continue ;; esac
+            [ "$(edex_desktop_key "$f" Terminal)" = true ] && continue
+            [ -n "$(edex_desktop_key "$f" Exec)" ] || continue
+            printf '%s\t%s\n' "$id" "$f"
+        done
+    done < <(edex_app_dirs)
+}
+
+mapfile -t entries < <(list_entries | LC_ALL=C sort -t$'\t' -k1,1)
+total=${#entries[@]}
+
+if [ "$json" = 0 ]; then
+    for e in "${entries[@]}"; do
+        printf '%-40s %s\n' "${e%%$'\t'*}" "$(edex_desktop_key "${e#*$'\t'}" Name)"
+    done
+    exit 0
+fi
+
+command -v jq >/dev/null || edex_die "jq is missing (run edex-linux-setup)"
+pages=$(( total == 0 ? 1 : (total + size - 1) / size ))
+[ "$page" -lt "$pages" ] || edex_die "page $page out of range (pages=$pages)"
+start=$(( page * size ))
+{
+    for e in "${entries[@]:$start:$size}"; do
+        id="${e%%$'\t'*}"; f="${e#*$'\t'}"
+        icon=""
+        if ifile=$(find_icon "$(edex_desktop_key "$f" Icon)"); then icon=$(icon_b64 "$ifile"); fi
+        jq -cn --arg id "$id" --arg name "$(edex_desktop_key "$f" Name)" --arg tag "$(edex_tag "$id")" \
+            --arg comment "$(edex_desktop_key "$f" Comment)" --arg cats "$(edex_desktop_key "$f" Categories)" \
+            --arg icon "$icon" \
+            '{id: $id, name: (if $name == "" then $id else $name end), tag: $tag}
+             + (if $comment == "" then {} else {comment: $comment} end)
+             + {categories: ($cats | split(";") | map(select(. != "")))}
+             + (if $icon == "" then {} else {icon: $icon} end)'
+    done
+} | jq -cs --argjson page "$page" --argjson pages "$pages" --argjson total "$total" \
+    '{v: 1, page: $page, pages: $pages, total: $total, apps: .}'

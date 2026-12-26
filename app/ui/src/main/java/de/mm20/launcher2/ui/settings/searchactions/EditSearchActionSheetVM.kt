@@ -204,6 +204,9 @@ class EditSearchActionSheetVM : ViewModel(), KoinComponent {
     fun onSave() {
         val action = searchAction.value ?: return
         if (initialCustomIcon != action.customIcon) deleteCustomIcon(initialCustomIcon)
+        // The saved icon is now the current one: closing the sheet after a save runs onDismiss(),
+        // which would otherwise delete the icon that was just saved (upstream #2125).
+        initialCustomIcon = action.customIcon
     }
 
     fun onDismiss() {

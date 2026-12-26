@@ -1,0 +1,18 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- SPDX-License-Identifier: AGPL-3.0-or-later
+     eDEX: the F-Droid build updates through F-Droid, so it has no self-updater (src/default only) and drops the
+     install permission that only the updater uses. No SMS or call-log access either (those live in src/default).
+     CI checks the merged manifest with scripts/ci/manifest-guard.sh fdroid. -->
+<manifest xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:tools="http://schemas.android.com/tools">
+    <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" tools:node="remove" />
+    <!-- eDEX Linux apps (edex/linux): run commands in Termux (runtime permission, asked in Settings > Integrations >
+         Linux apps once Termux is installed) and see Termux, Termux:X11 and the Pixel Linux Terminal. Not in the Play
+         build (see app/app/src/play/AndroidManifest.xml). -->
+    <uses-permission android:name="com.termux.permission.RUN_COMMAND" />
+    <queries>
+        <package android:name="com.termux" />
+        <package android:name="com.termux.x11" />
+        <package android:name="com.android.virtualization.terminal" />
+    </queries>
+</manifest>

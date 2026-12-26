@@ -19,6 +19,7 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -29,6 +30,7 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Shadow
 import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.text.font.FontFamily
@@ -37,6 +39,9 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.graphics.toArgb
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.lifecycle.repeatOnLifecycle
 import de.mm20.launcher2.preferences.edex.EdexChrome
 import dev.nullsect0r.edex.wallpaper.EdexWallpaperPrefs
 import de.mm20.launcher2.preferences.edex.EdexLookSettings
@@ -113,13 +118,20 @@ fun BoxScope.EdexChromeOverlay() {
         }
     }
 
-    if (chrome.hud) {
+    // Search, drawer and widgets draw their own lists over the bottom of the screen: the HUD steps aside.
+    // (Per-frame progress is read only in the layer below, not in composition.)
+    val hudShown by remember { derivedStateOf { EdexScaffoldProgress.hudAlpha(EdexScaffoldProgress.value) > 0f } }
+    if (chrome.hud && hudShown) {
         val context = LocalContext.current
+        val lifecycleOwner = LocalLifecycleOwner.current
         var line by remember { mutableStateOf(hudLine(context)) }
-        LaunchedEffect(Unit) {
-            while (true) {
-                delay(5000)
-                line = hudLine(context)
+        // Poll only while the launcher is resumed: no binder calls every 5 s with another app in front.
+        LaunchedEffect(lifecycleOwner) {
+            lifecycleOwner.lifecycle.repeatOnLifecycle(Lifecycle.State.RESUMED) {
+                while (true) {
+                    line = hudLine(context)
+                    delay(5000)
+                }
             }
         }
         Box(
@@ -128,6 +140,7 @@ fun BoxScope.EdexChromeOverlay() {
                 .fillMaxWidth()
                 .systemBarsPadding()
                 .padding(horizontal = 24.dp, vertical = 14.dp)
+                .graphicsLayer { alpha = EdexScaffoldProgress.hudAlpha(EdexScaffoldProgress.value) }
         ) {
             // Decorative: TalkBack should not read the raw "EDEX // MEM …" string as a focus stop.
             Text(

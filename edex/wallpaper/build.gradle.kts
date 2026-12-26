@@ -27,4 +27,5 @@ android {
 dependencies {
     implementation(libs.bundles.kotlin)
     implementation(libs.androidx.core)
+    testImplementation(libs.bundles.tests)
 }
