@@ -19,3 +19,10 @@ Code: `app/ui/src/main/java/de/mm20/launcher2/ui/edex/desktop/` (manifest entrie
 (filled in from research + emulator tests below)
 
 ## Test log
+- 2026-12-25 17:30 Android 17 emulator image (system-images;android-37.0;google_apis;x86_64, CE2A.260420.051.A3,
+  emulator 37.3.10) is unusable headless on this host: surfaceflinger aborts in a loop in RegionSamplingThread →
+  GoldfishMapper::readFromHost `Assertion failed: !rcEnc->featureInfo()->hasReadColorBufferDma` (same abort the
+  a17-retry agent saw in system_server TaskSnapshot). Tried -gpu auto / swiftshader_indirect / host / guest,
+  -feature -GLDMA,-GLDMA2, -feature -Vulkan: all crash or hang offline. Switched edex-desk to android-35 google_apis
+  (SECONDARY_HOME + multi-display logic in RootWindowContainer is the same since Android 10; A16/17 add the desktop
+  experience on top).
