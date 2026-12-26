@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # SPDX-License-Identifier: AGPL-3.0-or-later
 # Checks a flavour's merged debug manifest (run :app:app:process<Flavor>DebugMainManifest first).
-#   play:   no permissions/components Google Play rejects for a launcher, no SMS/call log, no self-updater
+#   play:   no permissions/components Google Play rejects for a launcher, no SMS/call log, no self-updater,
+#           no Termux RUN_COMMAND (eDEX Linux apps are default/fdroid only)
 #   fdroid: no SMS/call log, no self-updater (no REQUEST_INSTALL_PACKAGES, no dev.nullsect0r.edex.update.*)
 set -euo pipefail
 cd "$(git rev-parse --show-toplevel)"
@@ -29,5 +30,6 @@ esac
 fail=0
 if grep -nE "android:name=\"android\.permission\.($perms)\"" "$m"; then fail=1; fi
 if grep -nE "android:name=\"[^\"]*($components)" "$m"; then fail=1; fi
+if [ "$flavor" = play ] && grep -nE 'android:name="com\.termux\.permission\.RUN_COMMAND"|<package android:name="com\.termux' "$m"; then fail=1; fi
 if (( fail )); then echo "manifest-guard: FAIL: forbidden in the $flavor build ($m)" >&2; exit 1; fi
 echo "manifest-guard: $flavor OK"

@@ -1,6 +1,9 @@
 <?xml version="1.0" encoding="utf-8"?>
 <!-- SPDX-License-Identifier: AGPL-3.0-or-later
-     eDEX: the Google Play build drops permissions Play restricts (incl. INTERACT_ACROSS_PROFILES, enterprise-only). File search then uses MediaStore only. -->
+     eDEX: the Google Play build drops permissions Play restricts (incl. INTERACT_ACROSS_PROFILES, enterprise-only). File search then uses MediaStore only.
+     eDEX Linux apps (Termux RUN_COMMAND + <queries> for Termux) are declared only in src/default and src/fdroid: the
+     feature makes the launcher drive a terminal that runs code downloaded outside Play, which Play's device-and-network-
+     abuse policy may object to, and Play's Termux is the outdated line anyway. The settings entry hides itself here. -->
 <manifest xmlns:android="http://schemas.android.com/apk/res/android"
     xmlns:tools="http://schemas.android.com/tools">
     <uses-permission android:name="android.permission.MANAGE_EXTERNAL_STORAGE" tools:node="remove" />
