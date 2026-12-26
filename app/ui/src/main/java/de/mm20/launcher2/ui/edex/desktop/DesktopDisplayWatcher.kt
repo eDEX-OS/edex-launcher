@@ -31,10 +31,22 @@ object DesktopDisplayWatcher : DisplayManager.DisplayListener {
         }.onFailure { Log.w(TAG, "display listener not registered", it) }
     }
 
-    /** External = public, not the built-in screen, not a private/virtual (cast, recording) display. */
-    fun isExternal(d: Display?): Boolean =
-        d != null && d.displayId != Display.DEFAULT_DISPLAY && (d.flags and Display.FLAG_PRIVATE) == 0 &&
-            d.state != Display.STATE_OFF
+    /**
+     * External = a wired monitor (USB-C/DP/HDMI) or a developer overlay display; not the built-in screen, not a
+     * private or virtual display (screen recording, Android Auto) and not a Wi-Fi/cast display.
+     */
+    fun isExternal(d: Display?): Boolean {
+        if (d == null || d.displayId == Display.DEFAULT_DISPLAY) return false
+        if ((d.flags and Display.FLAG_PRIVATE) != 0 || d.state == Display.STATE_OFF) return false
+        val type = displayType(d) ?: return true
+        return type == TYPE_EXTERNAL || type == TYPE_OVERLAY
+    }
+
+    // Display.getType() is @hide; read it reflectively, and if that's blocked fall back to the flag checks above.
+    private const val TYPE_EXTERNAL = 2
+    private const val TYPE_OVERLAY = 4
+    private fun displayType(d: Display): Int? =
+        runCatching { Display::class.java.getMethod("getType").invoke(d) as Int }.getOrNull()
 
     fun externalDisplays(context: Context): List<Display> =
         context.getSystemService(DisplayManager::class.java).displays.filter { isExternal(it) }
