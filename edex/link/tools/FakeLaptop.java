@@ -8,7 +8,7 @@
 //   action <key> <id> [text] | media | mediaseek | mediapause | mediaoff | file <path> | slow <ms> | cancel |
 //   dropat <bytes> | drop | threads | messages <thread> | read <thread> | sms <number> <text> | fileget <ref> |
 //   laptop <battery|null> <charging> |
-//   p2preq (link.p2p.request hotspot) | p2poffer <host> (link.p2p.offer p2p) | p2pclose | p2pcand <host> (candidates
+//   p2preq (link.p2p.request hotspot) | p2poffer <host> [ssid pass [freq]] (link.p2p.offer p2p; prints the answer time) | p2pclose | p2pcand <host> (candidates
 //   with a p2p list) | revoke (pair.revoke) | mctl <id> <action> [pos] (media.control to the phone).
 //   lastRx/nextSeq persist in ./state (like edex-linkd's SQLite), so a restart resumes the session. Lines are timestamped.
 //   Prints POLICY lines for every link.policy (v1.2 adaptive keepalive).
@@ -50,7 +50,7 @@ public class FakeLaptop {
     static Map<String, String[]> offers = new HashMap<>(); // xfer_id -> {name,size,sha}
     static Map<String, Long> received = new HashMap<>();
     static File outFile; static String outId; static long dropAt = -1; static long phoneHas = -1;
-    static volatile long slowMs = 0; static volatile String cancelled;
+    static volatile long p2pOfferAt = 0; static volatile long slowMs = 0; static volatile String cancelled;
 
     static String b64(byte[] b) { return Base64.getUrlEncoder().withoutPadding().encodeToString(b); }
     static byte[] sha(byte[]... parts) throws Exception { MessageDigest d = MessageDigest.getInstance("SHA-256"); for (byte[] p : parts) d.update(p); return d.digest(); }
@@ -135,7 +135,9 @@ public class FakeLaptop {
                         case "dropat": dropAt = Long.parseLong(a[1]); break;
                         case "drop": if (activeSock != null) activeSock.close(); break;
                         case "p2preq": send(activeOut, "{\"t\":\"link.p2p.request\",\"b\":{\"mode\":\"hotspot\"}}"); break;
-                        case "p2poffer": send(activeOut, "{\"t\":\"link.p2p.offer\",\"b\":{\"mode\":\"p2p\",\"ssid\":\"DIRECT-fk-eDEX\",\"passphrase\":\"fakepass123\",\"freq\":2437,\"host\":\"" + a[1] + "\",\"port\":" + PORT + "}}"); break;
+                        case "p2poffer": { String[] r = a[1].split(" "); // <host> [ssid passphrase [freq]] (defaults: tools/p2ppeer's group)
+                            p2pOfferAt = System.currentTimeMillis();
+                            send(activeOut, "{\"t\":\"link.p2p.offer\",\"b\":{\"mode\":\"p2p\",\"ssid\":\"" + (r.length > 1 ? r[1] : "DIRECT-fk-eDEX") + "\",\"passphrase\":\"" + (r.length > 2 ? r[2] : "fakepass123") + "\",\"freq\":" + (r.length > 3 ? r[3] : "2437") + ",\"host\":\"" + r[0] + "\",\"port\":" + PORT + "}}"); break; }
                         case "p2pclose": send(activeOut, "{\"t\":\"link.p2p.close\",\"b\":{}}"); break;
                         case "p2pcand": send(activeOut, "{\"t\":\"link.candidates\",\"b\":{\"lan\":[{\"host\":\"10.0.2.2\",\"port\":" + PORT + "}],\"p2p\":[{\"host\":\"" + a[1] + "\",\"port\":" + PORT + "}]}}"); break;
                         case "mctl": { String[] r = a[1].split(" "); reliable("media.control", "{\"id\":\"" + r[0] + "\",\"action\":\"" + r[1] + "\",\"position_ms\":" + (r.length > 2 ? r[2] : "null") + "}"); break; }
@@ -169,7 +171,7 @@ public class FakeLaptop {
         try {
             s.setSoTimeout(60_000); // dead-link timer (edex-linkd follows keepalive_s; see link.policy below)
             s.startHandshake();
-            System.out.println("TLS ok alpn=" + s.getApplicationProtocol() + " proto=" + s.getSession().getProtocol() + " phoneFp=" + phoneFp);
+            System.out.println("TLS ok from " + s.getRemoteSocketAddress() + " alpn=" + s.getApplicationProtocol() + " proto=" + s.getSession().getProtocol() + " phoneFp=" + phoneFp);
             DataInputStream in = new DataInputStream(new BufferedInputStream(s.getInputStream()));
             OutputStream out = s.getOutputStream();
             if (links.isEmpty()) { activeOut = out; activeSock = s; }
@@ -240,7 +242,7 @@ public class FakeLaptop {
                     case "ping": send(out, "{\"t\":\"pong\",\"b\":{\"n\":" + field(json, "n") + "}}"); break;
                     case "link.policy": try { s.setSoTimeout((Integer.parseInt(field(json, "keepalive_s")) * 2 + 10) * 1000); } catch (Exception e) {} System.out.println("POLICY " + new java.util.Date() + " keepalive_s=" + field(json, "keepalive_s") + " bulk_max_bt_bytes=" + field(json, "bulk_max_bt_bytes")); break;
                     case "link.p2p.offer": System.out.println("PHONE P2P OFFER mode=" + field(json, "mode") + " ssid=" + field(json, "ssid") + " pass=" + field(json, "passphrase")); break;
-                    case "link.p2p.result": System.out.println("PHONE P2P RESULT ok=" + field(json, "ok") + " error=" + field(json, "error")); break;
+                    case "link.p2p.result": System.out.println("PHONE P2P RESULT ok=" + field(json, "ok") + " error=" + field(json, "error") + (p2pOfferAt > 0 ? " after " + (System.currentTimeMillis() - p2pOfferAt) + " ms (daemon gives up at 45000)" : "")); p2pOfferAt = 0; break;
                     case "link.p2p.close": System.out.println("PHONE P2P CLOSE"); break;
                     case "file.offer": {
                         String id = field(json, "xfer_id"); offers.put(id, new String[]{field(json, "name"), field(json, "size"), field(json, "sha256")});
