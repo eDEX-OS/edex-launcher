@@ -191,10 +191,14 @@ class RelayDialer(private val identity: DeviceIdentity) {
                 s.pushBytes(bytes.toByteArray())
             }
             override fun onFailure(webSocket: WebSocket, t: Throwable, response: Response?) {
+                runCatching { Log.d("EdexLink", "relay socket failed: $t") }
                 if (s.failed == null) s.failed = t
                 ready.offer(false); s.ended()
             }
-            override fun onClosed(webSocket: WebSocket, code: Int, reason: String) { s.ended() }
+            override fun onClosed(webSocket: WebSocket, code: Int, reason: String) {
+                runCatching { Log.d("EdexLink", "relay socket closed: $code $reason") }
+                s.ended()
+            }
         })
         s = Socketish(ws)
         if (ready.poll(15, TimeUnit.SECONDS) != true) { s.close(); throw IOException("relay unreachable: ${s.failed?.message}") }
@@ -249,6 +253,7 @@ class RelayDialer(private val identity: DeviceIdentity) {
             while (!conn.isClosed) {
                 val m = control.poll(30, TimeUnit.SECONDS) ?: continue
                 val t = m["t"]?.jsonPrimitive?.content
+                if (t == "error") Log.d("EdexLink", "relay: $m")
                 val left = t == "peer" && (m["present"]?.jsonPrimitive?.content != "true" ||
                     m["epoch"]?.jsonPrimitive?.content?.toLongOrNull() != epoch)
                 if (left || t == "closed" || (t == "error" && m["code"]?.jsonPrimitive?.content != "limit")) {
