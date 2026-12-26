@@ -97,6 +97,7 @@ class FakeLaptopBt:
         self.rfcomm_on = not args.no_rfcomm
         self.l2cap_on = not args.no_l2cap
         self.advertising_id: bytes | None = None
+        self.no_bond: set[str] = set()
 
     # ---- tunnel ------------------------------------------------------------------------------------
     async def tunnel(self, kind: str, channel, write, drain, disconnect):
@@ -192,6 +193,12 @@ class FakeLaptopBt:
                 self.advertising_id = want
             await asyncio.sleep(2)
 
+    def flush_key(self, addr):
+        if str(addr) in self.no_bond and self.device.keystore is not None:
+            self.no_bond.discard(str(addr))
+            asyncio.get_running_loop().create_task(self.device.keystore.delete(str(addr)))
+            log(f"link key of {addr} dropped (no-bonding pairing, not persisted)")
+
     async def forget(self):
         ks = self.device.keystore
         if ks is not None:
@@ -241,6 +248,11 @@ class FakeLaptopBt:
         bonding = True if req is None else req >= 0x02
         mitm = self.args.mitm or (req is not None and bool(req & 0x01))
         log(f"PAIRING config for {conn.peer_address}: phone auth_req={req} -> bonding={bonding} mitm={mitm}")
+        # The kernel keeps a no-bonding link key only for that connection (flush_key); Bumble would store it.
+        if bonding:
+            self.no_bond.discard(str(conn.peer_address))
+        else:
+            self.no_bond.add(str(conn.peer_address))
         return PairingConfig(sc=True, mitm=mitm, bonding=bonding, delegate=Delegate())
 
     # ---- main --------------------------------------------------------------------------------------
@@ -280,7 +292,7 @@ class FakeLaptopBt:
             self.psm = l2.psm
 
             device.on("connection", lambda c: (log(f"CONN {c.peer_address} transport={c.transport.name}"),
-                                               c.on("disconnection", lambda r: log(f"DISCONN {c.peer_address} reason={r}")),
+                                               c.on("disconnection", lambda r: (log(f"DISCONN {c.peer_address} reason={r}"), self.flush_key(c.peer_address))),
                                                c.on("pairing", lambda keys: log(f"BONDED {c.peer_address}")),
                                                c.on("pairing_failure", lambda r: log(f"PAIRING FAILED {c.peer_address} {r}"))))
             await device.power_on()

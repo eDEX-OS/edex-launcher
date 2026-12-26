@@ -156,7 +156,8 @@ fun LinkSettingsScreen() {
     fun bondStep(addr: String?): String = when {
         addr == null || runCatching { BtLink.bonded(context, addr) }.getOrDefault(false) -> ""
         runCatching { BtLink.bond(context, addr) }.getOrDefault(false) ->
-            "Android now shows a 6-digit code. Check that the laptop shows the same code, then confirm on both."
+            // With a Bluetooth link already up, Android may finish the bond on its own (no code shown).
+            "If Android shows a 6-digit code, check that the laptop shows the same code, then confirm on both."
         else -> "Bluetooth pairing couldn't start. Make sure Bluetooth is on and the laptop is nearby, then tap Bluetooth again."
     }
 
