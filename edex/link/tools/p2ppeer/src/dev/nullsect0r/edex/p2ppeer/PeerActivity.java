@@ -7,6 +7,13 @@
 //   --ei port 47820 [--es upstream 10.0.2.2] [--ez group false]  (group false: only bridge, e.g. on the phone's hotspot)
 //   [--ez discover true]  (only scan for peers and log them)
 // Logs to logcat tag P2pPeer.
+// Rig (emulator 37: Wi-Fi is netsim, shared by all emulators of the host user; restart every emulator after
+// netsimd restarts): phone AVD paired with FakeLaptop -Dport=P; peer AVD: adb root, install with -g, start with
+// --ei port P; wait for "GROUP formed=true owner=true addr=/192.168.49.1"; FakeLaptop `p2poffer 192.168.49.1`
+// -> phone joins, dials 192.168.49.1:P (ACCEPT line here), FakeLaptop prints the result and answer time.
+// Failure path: `p2poffer 192.168.49.1 DIRECT-zz-none nopass1234` (no such group) -> ok:false; then `p2preq`.
+// Hotspot: the laptop side joins the phone's LocalOnlyHotspot with `cmd wifi connect-network <ssid> wpa2 <pass>`
+// (root) on the peer, starts this app with --ez group false, and FakeLaptop `p2pcand <peer address there>`.
 package dev.nullsect0r.edex.p2ppeer;
 
 import android.app.Activity;
