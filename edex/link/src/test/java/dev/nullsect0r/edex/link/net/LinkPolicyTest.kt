@@ -192,3 +192,34 @@ class AlpnTest {
         LinkTls.requireAlpn(null, sdk = 28) // no ALPN before Android 10 (the link isn't offered there anyway)
     }
 }
+
+/** p2p-review #9: a file may raise Wi-Fi Direct again after its p2p link dropped mid-transfer (capped). */
+class P2pAttemptsTest {
+    private fun plan(a: BulkPlanner.P2pAttempts, links: List<String>) = BulkPlanner.plan(
+        remainingBytes = 100L shl 20, sizeBytes = 100L shl 20, bulkMaxBtBytes = BulkPlanner.DEFAULT_BULK_MAX_BT_BYTES,
+        links = links, p2pAllowed = true, relayAllowed = false, triedP2p = a.tried, triedRelay = false,
+    )
+
+    @Test fun raisesAgainAfterTheP2pLinkCarriedChunksAndDropped() {
+        val a = BulkPlanner.P2pAttempts(max = 3)
+        assertEquals(BulkPlanner.Plan.RaiseP2p, plan(a, listOf("bt")))
+        a.raised()
+        assertEquals(BulkPlanner.Plan.Send("p2p"), plan(a, listOf("bt", "p2p")))
+        a.sentOn("p2p")
+        // p2p dropped mid-transfer: try it again rather than trickle the rest over Bluetooth.
+        assertEquals(BulkPlanner.Plan.RaiseP2p, plan(a, listOf("bt")))
+    }
+
+    @Test fun aRaiseThatNeverLinkedIsNotRetried() {
+        val a = BulkPlanner.P2pAttempts()
+        a.raised()
+        assertTrue(plan(a, listOf("bt")) is BulkPlanner.Plan.Trickle)
+    }
+
+    @Test fun cappedSoAFlakyRadioCantLoop() {
+        val a = BulkPlanner.P2pAttempts(max = 2)
+        repeat(2) { a.raised(); a.sentOn("p2p") }
+        assertTrue(a.tried)
+        assertTrue(plan(a, listOf("bt")) is BulkPlanner.Plan.Trickle)
+    }
+}
