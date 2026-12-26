@@ -25,6 +25,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.layout.systemBars
+import androidx.compose.foundation.layout.captionBar
 import androidx.compose.foundation.text.BasicText
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -98,6 +99,14 @@ private fun Desktop(wm: DeskWindowManager, displayId: Int, fallback: Boolean) {
         Modifier.fillMaxSize().background(DeskStyle.bg)
             .windowInsetsPadding(androidx.compose.foundation.layout.WindowInsets.systemBars)
     ) {
+        // Window mode inside a system desktop: the system's caption (back/min/max/close) is drawn over our top
+        // edge and not always reported as an inset (Android 15 freeform), so leave room for it.
+        if (fallback) {
+            val captionTop = with(androidx.compose.ui.platform.LocalDensity.current) {
+                androidx.compose.foundation.layout.WindowInsets.captionBar.getTop(this).toDp()
+            }
+            if (captionTop < 32.dp) Spacer(Modifier.height(32.dp - captionTop))
+        }
         TopBar(displayId, fallback)
         BoxWithConstraints(Modifier.fillMaxWidth().weight(1f)) {
             wm.areaW = maxWidth.value
