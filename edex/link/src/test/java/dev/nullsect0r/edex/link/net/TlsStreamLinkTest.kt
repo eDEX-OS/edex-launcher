@@ -261,18 +261,17 @@ class TlsStreamLinkTest {
         pair.close()
     }
 
-    @Test(timeout = 30_000) fun silentPeerStallsTheHandshakeUntilTheSocketIsClosed() {
+    @Test(timeout = 30_000) fun silentPeerHandshakeIsBoundedByTheBluetoothWatchdog() {
         // EngineStream itself has no timeout: a peer that accepts the connection but never answers the
-        // ClientHello blocks handshake() until someone closes the socket (the dialler's watchdog must).
+        // ClientHello would block handshake() forever. The Bluetooth dial guards it (BtLink.guardedHandshake),
+        // closing the socket after the deadline.
         val pair = SocketPair()
         val es = EngineStream(phoneEngine(), pair.phone.getInputStream(), pair.phone.getOutputStream())
-        val result = AtomicReference<Result<Unit>?>()
-        val t = Thread { result.set(runCatching { es.handshake() }) }.apply { start() }
-        t.join(1_000)
-        assertTrue("still waiting for the ServerHello", t.isAlive)
-        pair.phone.close()
-        t.join(5_000)
-        assertTrue(!t.isAlive && result.get()!!.isFailure)
+        val start = System.nanoTime()
+        try { guardedHandshake(es, 500) { pair.phone.close() }; fail("handshake should time out") }
+        catch (e: java.io.IOException) { assertTrue(e.message!!, e.message!!.contains("timed out")) }
+        assertTrue((System.nanoTime() - start) / 1_000_000 in 400..5_000)
+        assertTrue(pair.phone.isClosed)
         pair.close()
     }
 }

@@ -79,7 +79,7 @@ object BtLink {
         }
         return try {
             val es = EngineStream(tls.engine(), socket.inputStream, socket.outputStream)
-            Watchdog.guard(TLS_TIMEOUT_MS, "TLS over Bluetooth", { runCatching { socket.close() } }) { es.handshake() }
+            guardedHandshake(es, TLS_TIMEOUT_MS) { socket.close() }
             LinkConnection("bt", es.input, es.output, Closeable { es.close(); runCatching { socket.close() } })
         } catch (e: Exception) { runCatching { socket.close() }; throw e }
     }
@@ -149,3 +149,7 @@ internal fun <T> connectL2cap(hint: Int, readPsm: () -> Int, connect: (Int) -> T
     val psm = readPsm()
     return if (psm > 0) connect(psm) else null
 }
+
+/** TLS over a Bluetooth socket: the handshake has no timeout of its own; after [timeoutMs] [close] ends it. */
+internal fun guardedHandshake(es: EngineStream, timeoutMs: Long, close: () -> Unit) =
+    Watchdog.guard(timeoutMs, "TLS over Bluetooth", { runCatching(close) }) { es.handshake() }
