@@ -196,8 +196,13 @@ class FakeLaptopBt:
     def flush_key(self, addr):
         if str(addr) in self.no_bond and self.device.keystore is not None:
             self.no_bond.discard(str(addr))
-            asyncio.get_running_loop().create_task(self.device.keystore.delete(str(addr)))
-            log(f"link key of {addr} dropped (no-bonding pairing, not persisted)")
+            async def drop():
+                try:
+                    await self.device.keystore.delete(str(addr))
+                    log(f"link key of {addr} dropped (no-bonding pairing, not persisted)")
+                except KeyError:
+                    pass  # already gone (unpair forgot it)
+            asyncio.get_running_loop().create_task(drop())
 
     async def forget(self):
         ks = self.device.keystore
