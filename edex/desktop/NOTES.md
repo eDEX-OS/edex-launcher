@@ -60,3 +60,37 @@ Code: `app/ui/src/main/java/de/mm20/launcher2/ui/edex/desktop/` (manifest entrie
 - 17:55 edex-desk switched to android-35 google_apis. Host note: Aetheris' lane scheduler caps agent emulators at 1
   (aetheris-lane-emulator.slice) and SIGSTOPs extra ones until a slot frees, so a booting emulator can sit "offline".
 - Unit tests: `./gradlew :app:ui:testDebugUnitTest --tests '*DeskWindowManagerTest*'` (9 pass).
+- 18:32 API 35 emulator (google_apis, Nexus launcher's SecondaryDisplayLauncher installed; config_useSystemProvidedLauncherForSecondary
+  = false, config_secondaryHomePackage = com.google.android.apps.nexuslauncher). eDEX debug = default home.
+  `adb emu multidisplay add 1 1920 1080 240 0` → display 2 (FLAG_SHOULD_SHOW_SYSTEM_DECORATIONS, FLAG_TRUSTED).
+  PASS: system started `EdexSecondaryHome` as type=home on display 2 (intent cat SECONDARY_HOME) — the default home's
+  SECONDARY_HOME beat Nexus' SecondaryDisplayLauncher. Phone screen kept LauncherActivity.
+- PASS: apps window → Clock launched on display 2. Without freeform: fullscreen task on display 2. With
+  `enable_freeform_support=1` + `force_desktop_mode_on_external_displays=1` (reboot): display area windowingMode=freeform,
+  Clock task mode=freeform, mBounds=Rect(240,108-1392,810) = exactly our setLaunchBounds; system caption with
+  min/max/close; our taskbar shows it.
+- PASS: in-process windows: drag (title bar), resize (corner), minimize/restore from taskbar, terminal runs sh
+  (`uname -a`, `id` → uid u0_a209, untrusted_app), Files lists /storage/emulated/0 with all-files access and opens
+  a file via ACTION_VIEW on the same display (resolver opened freeform there).
+- PASS fallback: debug receiver disables only the alias (simulating a device that forces its own secondary home) →
+  system put Nexus SecondaryDisplayLauncher on the display; 2.5 s later DesktopDisplayWatcher opened
+  EdexDesktopActivity on it (type=standard, "WINDOW MODE").
+- PASS setting: "eDEX desktop on external displays" off → SECONDARY_HOME query lists only Nexus, new display gets
+  Nexus' secondary launcher and no fallback; on again → ours.
+- Note: after a package replace the external display's home task is gone until HOME is pressed there (or the
+  display reconnects); after a force-stop the system restarts our secondary home immediately.
+
+## What Ari does on the Pixel (Android 17)
+1. Install the debug APK (separate package `dev.nullsect0r.edexlauncher.debug`, doesn't touch the installed
+   launcher's data) and make it the default home app (Settings → Apps → Default apps → Home app), or install a
+   release built from this branch.
+2. Optional diagnostics over adb: `adb shell cmd overlay lookup android android:bool/config_useSystemProvidedLauncherForSecondary`
+   (true = Pixel forces its own desktop home → the fallback window path is what you'll get).
+3. Plug in the USB-C/Thunderbolt monitor. If Android asks, choose to use the monitor as an extended display (not
+   mirror). Pixel then starts its desktop session.
+4. Expected: either the eDEX desktop is the monitor's home (Pixel taskbar may still be shown by SystemUI/launcher),
+   or, if Pixel forces its own, the eDEX desktop appears as a window ~3 s later (maximise it).
+   Manual: Settings → Home screen → External displays → "Open on connected display now"
+   (or `adb shell am start -n <pkg>/de.mm20.launcher2.ui.settings.SettingsActivity --es de.mm20.launcher2.settings.ROUTE edex_desktop`).
+5. Report back: `adb shell dumpsys activity activities | grep -E "Display #|type=home|Hist"` and
+   `adb logcat -d -s EdexDesktop`, plus a photo of the monitor.
