@@ -8,7 +8,7 @@ cd "$(git rev-parse --show-toplevel)"
 
 flavor="${1:?usage: manifest-guard.sh play|fdroid}"
 cap="${flavor^}"
-m="app/app/build/intermediates/merged_manifest/${flavor}Debug/process${cap}DebugMainManifest/AndroidManifest.xml"
+m="${MANIFEST:-app/app/build/intermediates/merged_manifest/${flavor}Debug/process${cap}DebugMainManifest/AndroidManifest.xml}"
 [[ -f "$m" ]] || { echo "manifest-guard: missing $m" >&2; exit 1; }
 
 common_perms='READ_SMS|SEND_SMS|RECEIVE_SMS|RECEIVE_MMS|RECEIVE_WAP_PUSH|READ_CALL_LOG|WRITE_CALL_LOG|PROCESS_OUTGOING_CALLS|REQUEST_INSTALL_PACKAGES'
