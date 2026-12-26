@@ -26,7 +26,7 @@ KEY_ENV=${EDEX_KEY_ENV:-$HOME/.android/keys/edex-launcher-upload.env}
 SDK=${ANDROID_HOME:-${ANDROID_SDK_ROOT:-$HOME/Android/Sdk}}
 PACKAGE=dev.nullsect0r.edexlauncher
 # Same list as the "Play build guard" in .github/workflows/edex-build.yml.
-FORBIDDEN_RE='android.permission.(READ_SMS|SEND_SMS|RECEIVE_SMS|REQUEST_INSTALL_PACKAGES|MANAGE_EXTERNAL_STORAGE|INTERACT_ACROSS_PROFILES)"'
+FORBIDDEN_RE='android.permission.(READ_SMS|SEND_SMS|RECEIVE_SMS|RECEIVE_MMS|READ_CALL_LOG|REQUEST_INSTALL_PACKAGES|MANAGE_EXTERNAL_STORAGE|INTERACT_ACROSS_PROFILES|REQUEST_IGNORE_BATTERY_OPTIMIZATIONS|ACCESS_BACKGROUND_LOCATION|USE_FULL_SCREEN_INTENT|SCHEDULE_EXACT_ALARM|READ_MEDIA_IMAGES|READ_MEDIA_VIDEO)"'
 FORBIDDEN_CLASS=LauncherAccessibilityService
 PLAY_MANIFEST=app/app/build/intermediates/merged_manifest/playRelease/processPlayReleaseMainManifest/AndroidManifest.xml
 # The machine is shared: serialise Gradle with the other eDEX builds when flock is available.
@@ -161,15 +161,23 @@ on_exit() {
 trap on_exit EXIT
 
 # ---------------------------------------------------------------- build
+# The signing secrets are only ever loaded in a subshell around the commands that need them (the Gradle build,
+# without a daemon that would outlive it, and keytool), never into this shell, git, its hooks or gh.
+with_signing_env() {
+  ( set -a; # shellcheck disable=SC1090
+    . "$KEY_ENV"; set +a
+    [ -n "${ANDROID_KEYSTORE_FILE:-}" ] && [ -f "$ANDROID_KEYSTORE_FILE" ] \
+      || { echo "ERROR: ANDROID_KEYSTORE_FILE not set or missing (release would fall back to the debug key)" >&2; exit 1; }
+    "$@" )
+}
 say "Build (release-signed)"
 if [ $DRY = 1 ]; then
-  info "[dry-run] set -a; . $KEY_ENV; set +a"
+  info "[dry-run] (with $KEY_ENV sourced in a subshell) $(printf '%q ' env VERSION_CODE_OVERRIDE="$CODE" "${GRADLE[@]}" --no-daemon clean :app:app:assembleDefaultRelease :app:app:bundlePlayRelease)"
 else
-  set -a; # shellcheck disable=SC1090
-  . "$KEY_ENV"; set +a
-  [ -n "${ANDROID_KEYSTORE_FILE:-}" ] && [ -f "$ANDROID_KEYSTORE_FILE" ] || die "ANDROID_KEYSTORE_FILE not set or missing (release would fall back to the debug key)"
+  printf '    $ (signing env) %s\n' "${GRADLE[*]} --no-daemon clean :app:app:assembleDefaultRelease :app:app:bundlePlayRelease"
+  with_signing_env env VERSION_CODE_OVERRIDE="$CODE" "${GRADLE[@]}" --no-daemon clean :app:app:assembleDefaultRelease :app:app:bundlePlayRelease \
+    || die "release build failed"
 fi
-run env VERSION_CODE_OVERRIDE="$CODE" "${GRADLE[@]}" clean :app:app:assembleDefaultRelease :app:app:bundlePlayRelease
 [ $DRY = 1 ] || check_play_manifest
 
 APK_GLOB=app/app/build/outputs/apk/default/release
@@ -188,7 +196,9 @@ else
   certs=$("$APKSIGNER" verify --print-certs "$BUILT_APK") || die "apksigner verify failed"
   printf '%s\n' "$certs" | sed 's/^/    /'
   apk_sha=$(printf '%s\n' "$certs" | sed -nE 's/.*certificate SHA-256 digest: ([0-9a-f]+).*/\1/p' | head -1)
-  key_sha=$(keytool -list -v -keystore "$ANDROID_KEYSTORE_FILE" -storepass "$ANDROID_KEYSTORE_PASSWORD" -alias "$ANDROID_KEY_ALIAS" 2>/dev/null \
+  # -storepass:env: the password never appears on keytool's command line (readable by other local users).
+  # shellcheck disable=SC2016
+  key_sha=$(with_signing_env sh -c 'keytool -list -v -keystore "$ANDROID_KEYSTORE_FILE" -storepass:env ANDROID_KEYSTORE_PASSWORD -alias "$ANDROID_KEY_ALIAS"' 2>/dev/null \
     | sed -nE 's/^[[:space:]]*SHA256: ([0-9A-F:]+).*/\1/p' | head -1 | tr -d : | tr 'A-F' 'a-f')
   [ -n "$apk_sha" ] && [ "$apk_sha" = "$key_sha" ] || die "APK signer ($apk_sha) is not the upload key ($key_sha)"
   ok "signed with the upload key ($apk_sha)"

@@ -96,8 +96,10 @@ class LinkSession(
      * Throws if the laptop's hello is missing or incompatible.
      */
     fun attach(conn: LinkConnection) {
-        conn.send(hello(conn.link))
-        val first = conn.readFrame()
+        val first = try {
+            conn.send(hello(conn.link))
+            conn.readFrame()
+        } catch (e: Exception) { conn.close(); throw e } // e.g. the hello read timed out: don't leak the socket
         val h = (first as? Frame.Json)?.envelope?.takeIf { it.t == "hello" } ?: run { conn.close(); error("no hello") }
         val proto = minOf(Link.PROTO.toLong(), h.b["proto"]?.jsonPrimitive?.longOrNull ?: 1)
         val peerMin = h.b["min_proto"]?.jsonPrimitive?.longOrNull ?: 1
@@ -171,11 +173,8 @@ class LinkSession(
         }
     }
 
-    /** Keeps a BT address learned from the QR code when the laptop's candidates don't carry one. */
     private fun mergeCandidates(b: JsonObject) {
-        val old = store.peer.value?.candidates?.let { runCatching { Link.json.parseToJsonElement(it).jsonObject }.getOrNull() }
-        val merged = if (b["bt"] == null && old?.get("bt") != null) JsonObject(b + ("bt" to old["bt"]!!)) else b
-        store.setCandidates(merged.toString())
+        store.setCandidates(mergeLinkCandidates(store.peer.value?.candidates, b).toString())
     }
 
     private fun markFeature() { lastFeatureMs = System.currentTimeMillis(); runCatching { onActivity() } }
@@ -251,9 +250,15 @@ class LinkSession(
     /** Sends a binary chunk frame on [on] (default: the fastest link). */
     fun sendBinary(header: JsonObject, data: ByteArray, on: LinkConnection? = bulkLink()): Boolean {
         val c = on ?: return false
+        val t0 = System.nanoTime()
         return runCatching { c.sendBytes(dev.nullsect0r.edex.link.proto.FrameCodec.encodeBinary(header, data)) }
-            .onFailure { c.close() }.onSuccess { markBulk(c.link) }.isSuccess
+            .onFailure { c.close() }
+            .onSuccess { markBulk(c.link); if (c.link == "bt") btThroughput.add(data.size.toLong(), (System.nanoTime() - t0) / 1_000_000) }
+            .isSuccess
     }
+
+    /** Bluetooth send rate measured on file chunks, for the trickle ETA. */
+    val btThroughput = ThroughputMeter(BulkPlanner.BT_BYTES_PER_S)
 
     fun closeLink(link: String) { links[link]?.close() }
 

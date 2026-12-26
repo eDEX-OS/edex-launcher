@@ -7,11 +7,14 @@
 //    link.p2p.result ok:false); dial the `p2p` candidates the laptop sends once it joined.
 //  - the phone raises the hotspot itself for a big outgoing file while only Bluetooth is up.
 //  - 60 s without bulk traffic on the p2p link, 45 s with no p2p link at all, or the system stopped the
-//    hotspot: leave the group / stop the hotspot and send link.p2p.close; a received link.p2p.close tears
-//    down at once.
+//    hotspot: send link.p2p.close first, then (a few seconds later, or once the laptop dropped the link)
+//    close the p2p link and leave the group / stop the hotspot; a received link.p2p.close tears down at once.
+//  - after a phone-side failure (join, dial, hotspot) the same kind of attempt is refused with ok:false for
+//    5 minutes: that drives the laptop into its own Failed backoff instead of a retry loop.
 package dev.nullsect0r.edex.link.net
 
 import dev.nullsect0r.edex.link.proto.Link
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
@@ -28,6 +31,7 @@ interface P2pRadio {
     /**
      * Joins a Wi-Fi Direct group as a client, without a prompt. Null on success, else the error.
      * [groupOwner]: the owner's address from the offer; a group with another owner isn't a successful join.
+     * Cancellable: the controller cancels it when its budget runs out.
      */
     suspend fun joinGroup(ssid: String, passphrase: String, freqMhz: Int?, groupOwner: String?): String?
     fun leaveGroup()
@@ -78,12 +82,44 @@ class P2pController(
     private val minDialMs: Long = 8_000,
     /** One dial's own cap (connect + TLS + hello), cut to what's left of the budget. */
     private val dialTimeoutMs: Long = 10_000,
+<<<<<<< HEAD
+=======
+    /**
+     * After a failed join / dial / hotspot, the same kind of attempt is refused (ok:false) for this long. The
+     * laptop forgets a phone's link.p2p.close at once and retries on its next bulk plan (every second while a
+     * big file waits); answering its offer and request with ok:false moves it to Failed, which backs off for
+     * 5 minutes (p2p.rs RETRY_AFTER).
+     */
+    private val backoffMs: Long = 300_000,
+    /**
+     * Our close goes over Bluetooth / LAN while the p2p link is separate: closing that link at once lets the
+     * laptop see it drop first, which it takes for a broken radio (LinkLost → Failed for 5 minutes, and our
+     * close is then ignored). So the link and the radio stay up this long after the close, or until the laptop
+     * removed the group / left the hotspot and the link dropped by itself.
+     */
+    private val closeGraceMs: Long = 4_000,
+    /**
+     * A link.p2p.close this soon after a session started belongs to the previous one (close carries no id: the
+     * laptop's echo, or a timeout close that queued behind a slow join) and is ignored.
+     */
+    private val staleCloseMs: Long = 3_000,
+    /** [raiseForBulk] waits this long for the laptop's own offer/request before raising the hotspot itself. */
+    private val laptopFirstMs: Long = 5_000,
+>>>>>>> main
 ) {
-    enum class Mode { Idle, Joining, Group, HotspotStarting, Hotspot }
+    enum class Mode { Idle, Joining, Group, HotspotStarting, Hotspot, Closing }
 
     @Volatile var mode = Mode.Idle; private set
     @Volatile private var upSinceMs = 0L
     @Volatile private var linkSeenMs = 0L
+    /** When the current session's group was joined / hotspot offered (for [staleCloseMs]). */
+    @Volatile private var sessionStartMs = Long.MIN_VALUE / 2
+    /** Closing: what to take down once the grace ends, and since when. */
+    private var closingWas = Mode.Idle
+    private var closingSinceMs = 0L
+    /** Phone-side failures: refuse the same kind of attempt until then ([backoffMs]). */
+    @Volatile private var groupBackoffUntil = Long.MIN_VALUE
+    @Volatile private var hotspotBackoffUntil = Long.MIN_VALUE
     /** The hotspot's credentials while it's up (a repeated request gets the same offer again). */
     private var hotspot: HotspotResult? = null
     /** The system stopped our hotspot; the next tick tears down (and a request starts a fresh one). */
@@ -96,15 +132,30 @@ class P2pController(
         radio.onHotspotStopped = { if (mode == Mode.Hotspot) hotspotLost = true }
     }
 
+    private fun groupBackedOff() = host.nowMs() < groupBackoffUntil
+    private fun hotspotBackedOff() = host.nowMs() < hotspotBackoffUntil
+    private fun failGroup() { groupBackoffUntil = host.nowMs() + backoffMs }
+    private fun failHotspot() { hotspotBackoffUntil = host.nowMs() + backoffMs }
+    /** The current session's kind failed. */
+    private fun failCurrent(m: Mode = mode) = when (m) {
+        Mode.Group, Mode.Joining -> failGroup()
+        Mode.Hotspot, Mode.HotspotStarting -> failHotspot()
+        else -> {}
+    }
+
     /** A p2p-related control message from the laptop (link.p2p.*). */
     suspend fun onControl(t: String, b: JsonObject) {
         when (t) {
             "link.p2p.offer" -> onOffer(b)
             "link.p2p.request" -> onRequest(b)
-            "link.p2p.close" -> lock.withLock { teardown(sendClose = false) }
+            "link.p2p.close" -> lock.withLock {
+                val live = mode == Mode.Group || mode == Mode.Hotspot
+                if (live && host.nowMs() - sessionStartMs < staleCloseMs) return@withLock // the previous session's
+                teardown(sendClose = false)
+            }
             "link.p2p.result" -> if (b["ok"]?.jsonPrimitive?.content == "false") lock.withLock {
-                // The laptop couldn't join our hotspot.
-                if (mode == Mode.Hotspot && !host.hasLink()) teardown(sendClose = false)
+                // The laptop couldn't join our hotspot (it goes to Failed itself; don't raise it for our files either).
+                if (mode == Mode.Hotspot && !host.hasLink()) { failHotspot(); teardown(sendClose = false) }
             }
         }
     }
@@ -124,20 +175,38 @@ class P2pController(
         val pass = b["passphrase"]?.jsonPrimitive?.content ?: return@withLock result(false, "no passphrase")
         val addr = b["host"]?.jsonPrimitive?.content ?: return@withLock result(false, "no host")
         val port = b["port"]?.jsonPrimitive?.intOrNull ?: Link.PORT
+        if (groupBackedOff()) return@withLock result(false, "Wi-Fi Direct failed recently")
         if (this.mode != Mode.Idle) teardown(sendClose = false)
         this.mode = Mode.Joining
+<<<<<<< HEAD
         // The join must leave time for at least one dial inside the budget, or the answer comes too late.
         val err = withTimeoutOrNull((deadline - minDialMs - host.nowMs()).coerceAtLeast(1)) {
             radio.joinGroup(ssid, pass, b["freq"]?.jsonPrimitive?.intOrNull, addr) ?: ""
         } ?: "Wi-Fi Direct join timed out"
         if (err.isNotEmpty()) { teardown(sendClose = false); return@withLock result(false, err) }
+=======
+        val err = try {
+            // The join must leave time for at least one dial inside the budget, or the answer comes too late.
+            // Wrapped: joinGroup's null means "joined", withTimeoutOrNull's null means "timed out".
+            val joined = withTimeoutOrNull((deadline - minDialMs - host.nowMs()).coerceAtLeast(1)) {
+                arrayOf(radio.joinGroup(ssid, pass, b["freq"]?.jsonPrimitive?.intOrNull, addr))
+            }
+            if (joined == null) "Wi-Fi Direct join timed out" else joined[0]
+        } catch (e: CancellationException) { throw e } catch (e: Exception) {
+            // WifiP2pConfig.Builder rejects a name that isn't DIRECT-xy… or a passphrase outside 8–63 characters.
+            e.message ?: e.javaClass.simpleName
+        }
+        if (err != null) { failGroup(); teardown(sendClose = false); return@withLock result(false, err) }
+>>>>>>> main
         this.mode = Mode.Group
         upSinceMs = host.nowMs()
+        sessionStartMs = upSinceMs
         if (dialAny(listOf(addr to port), deadline)) {
             linkSeenMs = host.nowMs()
             result(true, null)
         } else {
             // Joined but the laptop isn't reachable there: ok:false lets it fall back to our hotspot.
+            failGroup()
             result(false, "unreachable")
             teardown(sendClose = false)
         }
@@ -146,6 +215,8 @@ class P2pController(
     private suspend fun onRequest(b: JsonObject) = lock.withLock {
         if (b["mode"]?.jsonPrimitive?.content != "hotspot") return@withLock result(false, "unsupported")
         if (!host.enabled()) return@withLock result(false, "disabled")
+        val up = mode == Mode.Hotspot && !hotspotLost && hotspot != null
+        if (!up && hotspotBackedOff()) return@withLock result(false, "hotspot failed recently")
         raiseHotspotLocked()
     }
 
@@ -166,16 +237,20 @@ class P2pController(
         if (mode != Mode.Idle) teardown(sendClose = false)
         mode = Mode.HotspotStarting
         hotspotLost = false
-        val r = radio.startHotspot()
+        val r = try { radio.startHotspot() } catch (e: CancellationException) { throw e } catch (e: Exception) {
+            HotspotResult(error = e.message ?: e.javaClass.simpleName)
+        }
         if (r.error != null || r.ssid == null || r.passphrase == null) {
             mode = Mode.Idle
             radio.stopHotspot()
+            failHotspot()
             if (answer) result(false, r.error ?: "hotspot unavailable")
             return false
         }
         mode = Mode.Hotspot
         hotspot = r
         upSinceMs = host.nowMs()
+        sessionStartMs = upSinceMs
         offer(r)
         return true
     }
@@ -184,7 +259,11 @@ class P2pController(
         put("mode", JsonPrimitive("hotspot")); put("ssid", JsonPrimitive(r.ssid)); put("passphrase", JsonPrimitive(r.passphrase))
     })
 
-    /** link.candidates arrived: dial its `p2p` list while a group or hotspot is up and no p2p link exists. */
+    /**
+     * link.candidates arrived: dial its `p2p` list while a group or hotspot is up and no p2p link exists. The
+     * laptop has joined by now, so the no-link clock starts over; a dial that fails is reported (ok:false) and
+     * counts as a failure of this kind of link.
+     */
     suspend fun onCandidates(b: JsonObject) {
         val list = (b["p2p"] as? JsonArray)?.mapNotNull {
             val o = it as? JsonObject ?: return@mapNotNull null
@@ -193,19 +272,33 @@ class P2pController(
         }.orEmpty()
         if (list.isEmpty()) return
         lock.withLock {
-            if ((mode == Mode.Hotspot || mode == Mode.Group) && !host.hasLink() && dialAny(list, host.nowMs() + offerBudgetMs))
-                linkSeenMs = host.nowMs()
+            if ((mode != Mode.Hotspot && mode != Mode.Group) || host.hasLink()) return@withLock
+            upSinceMs = host.nowMs()
+            if (dialAny(list, host.nowMs() + offerBudgetMs)) linkSeenMs = host.nowMs()
+            else { failCurrent(); result(false, "unreachable") }
         }
     }
 
     /**
      * The phone needs a fast link for a big file while only Bluetooth is up: raise the hotspot and wait up to
-     * [timeoutMs] for the laptop to join and the p2p link to authenticate.
+     * [timeoutMs] for the laptop to join and the p2p link to authenticate. The laptop usually raises its own
+     * group for the same file (on our file.offer), so give its offer [laptopFirstMs] to arrive first; two
+     * attempts at once tear each other down.
      */
     suspend fun raiseForBulk(timeoutMs: Long = 30_000, pollMs: Long = 250): Boolean {
-        if (host.hasLink()) return true
+        if (host.hasLink() && mode != Mode.Closing) return true
         if (!host.enabled()) return false
-        val started = lock.withLock { if (mode == Mode.Idle) raiseHotspotLocked(answer = false) else true }
+        val waitUntil = host.nowMs() + laptopFirstMs
+        while (mode == Mode.Idle && host.nowMs() < waitUntil) delay(pollMs)
+        val started = lock.withLock {
+            when (mode) {
+                Mode.Idle, Mode.Closing -> {
+                    if (hotspotBackedOff()) false
+                    else { if (mode == Mode.Closing) teardown(sendClose = false); raiseHotspotLocked(answer = false) }
+                }
+                else -> true
+            }
+        }
         if (!started) return false
         val deadline = host.nowMs() + timeoutMs
         while (host.nowMs() < deadline) {
@@ -219,25 +312,30 @@ class P2pController(
     /**
      * Called periodically, never waits: while a join or dial holds the lock it skips (the keepalive loop that
      * calls it mustn't stall). Tears down after [idleMs] without bulk on the p2p link, after [noLinkMs] with no
-     * p2p link at all, or when the system stopped the hotspot.
+     * p2p link at all, or when the system stopped the hotspot; finishes a close after [closeGraceMs].
      */
     suspend fun tick() {
-        if (mode != Mode.Group && mode != Mode.Hotspot) return
+        if (mode != Mode.Group && mode != Mode.Hotspot && mode != Mode.Closing) return
         if (!lock.tryLock()) return
         try {
-            if (mode != Mode.Group && mode != Mode.Hotspot) return
             val now = host.nowMs()
-            if (mode == Mode.Hotspot && hotspotLost) { teardown(sendClose = true); return }
-            val linked = host.hasLink()
-            if (linked) linkSeenMs = now
-            when {
-                !linked && now - maxOf(upSinceMs, linkSeenMs) >= noLinkMs -> teardown(sendClose = true)
-                now - maxOf(upSinceMs, host.lastP2pBulkMs()) >= idleMs -> teardown(sendClose = true)
+            when (mode) {
+                Mode.Closing -> if (!host.hasLink() || now - closingSinceMs >= closeGraceMs) teardown(sendClose = false)
+                Mode.Group, Mode.Hotspot -> {
+                    if (mode == Mode.Hotspot && hotspotLost) { failHotspot(); teardown(sendClose = true, graceful = true); return }
+                    val linked = host.hasLink()
+                    if (linked) linkSeenMs = now
+                    when {
+                        !linked && now - maxOf(upSinceMs, linkSeenMs) >= noLinkMs -> { failCurrent(); teardown(sendClose = true, graceful = true) }
+                        now - maxOf(upSinceMs, host.lastP2pBulkMs()) >= idleMs -> teardown(sendClose = true, graceful = true)
+                    }
+                }
+                else -> {}
             }
         } finally { lock.unlock() }
     }
 
-    /** Transport switched off or unpair: drop everything now (tells the laptop). */
+    /** Transport switched off or unpair: drop everything now (tells the laptop first). */
     suspend fun shutdown() = lock.withLock { if (mode != Mode.Idle || host.hasLink()) teardown(sendClose = true) }
 
     /**
@@ -250,13 +348,23 @@ class P2pController(
         radio.release()
     }
 
+    /** Tries [list] until one authenticates, each dial capped by what's left until [deadlineMs]. */
     private suspend fun dialAny(list: List<Pair<String, Int>>, deadlineMs: Long): Boolean {
         repeat(dialAttempts) { attempt ->
             for ((h, p) in list) {
                 // Each dial is capped by what's left, so the answer still beats the laptop's setup timeout.
                 val left = deadlineMs - host.nowMs()
+<<<<<<< HEAD
                 if (left < MIN_DIAL_LEFT_MS) return false
                 if (host.dial(h, p, minOf(dialTimeoutMs, left))) return true
+=======
+                if (left < MIN_DIAL_LEFT_MS) return host.hasLink()
+                val cap = minOf(dialTimeoutMs, left)
+                val ok = try { withTimeoutOrNull(cap) { host.dial(h, p, cap) } ?: false }
+                    catch (e: CancellationException) { throw e } catch (e: Exception) { false }
+                // A dial that finished after its timeout may still have attached the link.
+                if (ok || host.hasLink()) return true
+>>>>>>> main
             }
             if (attempt < dialAttempts - 1) {
                 if (host.nowMs() + dialSpacingMs >= deadlineMs) return false
@@ -266,6 +374,7 @@ class P2pController(
         return false
     }
 
+<<<<<<< HEAD
     private companion object {
         /** Less than this left: a dial can't finish TCP + TLS + hello; answer instead. */
         const val MIN_DIAL_LEFT_MS = 1_000L
@@ -273,19 +382,40 @@ class P2pController(
 
     private fun teardown(sendClose: Boolean) {
         val was = mode
+=======
+    /**
+     * Ends the session. [sendClose]: tell the laptop, before anything goes down. [graceful] (with a p2p link
+     * up): leave the link and the radio up for [closeGraceMs] so the laptop reads the close before it sees the
+     * link drop; [tick] finishes it.
+     */
+    private fun teardown(sendClose: Boolean, graceful: Boolean = false) {
+        val closing = mode == Mode.Closing
+        val was = if (closing) closingWas else mode
+        hotspot = null
+        hotspotLost = false
+        if (sendClose && !closing) host.send("link.p2p.close", JsonObject(emptyMap()))
+        if (graceful && !closing && host.hasLink()) {
+            closingWas = was
+            closingSinceMs = host.nowMs()
+            mode = Mode.Closing
+            return
+        }
+>>>>>>> main
         host.closeLink()
         when (was) {
             Mode.Group, Mode.Joining -> radio.leaveGroup()
             Mode.Hotspot, Mode.HotspotStarting -> radio.stopHotspot()
-            Mode.Idle -> {}
+            Mode.Idle, Mode.Closing -> {}
         }
         mode = Mode.Idle
-        hotspot = null
-        hotspotLost = false
-        if (sendClose) host.send("link.p2p.close", JsonObject(emptyMap()))
     }
 
     private fun result(ok: Boolean, error: String?) = host.send("link.p2p.result", buildJsonObject {
         put("ok", JsonPrimitive(ok)); error?.let { put("error", JsonPrimitive(it)) }
     })
+
+    private companion object {
+        /** Less than this left: a dial can't finish TCP + TLS + hello; answer instead. */
+        const val MIN_DIAL_LEFT_MS = 1_000L
+    }
 }

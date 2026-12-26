@@ -7,6 +7,8 @@ import java.util.UUID
 internal data class EdexPalette(
     val index: Long,
     val key: String,
+    /** Display name from the theme file's header ("Amber", "eDEX Blue"). */
+    val title: String,
     val background: Long,
     val panel: Long,
     val text: Long,
@@ -15,6 +17,9 @@ internal data class EdexPalette(
     val error: Long,
 ) {
     val id: UUID get() = UUID(1L, index)
+
+    /** Shown in the colour scheme list next to Kvaesitso's own: "eDEX Blue", "eDEX · Amber". */
+    val displayName: String get() = if (title.startsWith("eDEX")) title else "eDEX · $title"
 }
 
 private fun mix(a: Long, b: Long, t: Float): StaticColor {
@@ -69,7 +74,7 @@ internal fun EdexPalette.toColors(): Colors {
     return Colors(
         id = id,
         builtIn = true,
-        name = "eDEX · " + key.replaceFirstChar { it.uppercase() },
+        name = displayName,
         corePalette = EmptyCorePalette,
         lightColorScheme = scheme,
         darkColorScheme = scheme,

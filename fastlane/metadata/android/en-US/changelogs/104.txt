@@ -1,0 +1,5 @@
+Reworked Aetheris integration:
+• Ask Aetheris inline from search; the answer streams into a card at the top of the results
+• Open the conversation in the Aetheris app, or in a minimal chat sheet over the launcher
+• Aetheris settings now cover pairing and status only
+• Bundles IBM Plex Sans and Mono

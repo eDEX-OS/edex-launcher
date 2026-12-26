@@ -37,14 +37,29 @@ object TcpDialer {
      * but never answers would otherwise block the caller forever); LinkSession.attach clears it after the hello.
      */
     fun dial(tls: LinkTls, link: String, host: String, port: Int, timeoutMs: Int = 4000, network: android.net.Network? = null,
+<<<<<<< HEAD
              handshakeMs: Int = HANDSHAKE_MS): LinkConnection {
+=======
+             handshakeMs: Int = HANDSHAKE_MS): LinkConnection =
+        open(link, host, port, timeoutMs, handshakeMs, { s -> network?.let { n -> runCatching { n.bindSocket(s) } } }) {
+            tls.overSocket(it, host, port)
+        }
+
+    /** The socket part of [dial], with the TLS layer as [wrap] (tests wrap without TLS). */
+    internal fun open(link: String, host: String, port: Int, timeoutMs: Int, handshakeMs: Int,
+                      bind: (Socket) -> Unit = {}, wrap: (Socket) -> Socket): LinkConnection {
+>>>>>>> main
         val plain = Socket()
         try {
-            network?.let { n -> runCatching { n.bindSocket(plain) } }
+            bind(plain)
             plain.connect(InetSocketAddress(host, port), timeoutMs)
             plain.tcpNoDelay = true
             plain.soTimeout = handshakeMs
+<<<<<<< HEAD
             val s = tls.overSocket(plain, host, port)
+=======
+            val s = wrap(plain)
+>>>>>>> main
             return LinkConnection(link, s.inputStream, s.outputStream, s, handshakeSocket = plain)
         } catch (e: Exception) {
             runCatching { plain.close() }
@@ -62,7 +77,9 @@ class RelayDialer(private val identity: DeviceIdentity) {
     private val http = OkHttpClient.Builder()
         .connectTimeout(10, TimeUnit.SECONDS)
         .readTimeout(0, TimeUnit.SECONDS)
-        .pingInterval(30, TimeUnit.SECONDS)
+        // WebSocket pings at RelayPolicy.WS_PING_S (60 s, under the proxy's 90 s idle cut); RelayPolicy.WS_PING_ENABLED
+        // switches them off later. Only a held relay link lives long enough to ping: register / a look last seconds.
+        .pingInterval(RelayPolicy.wsPingS(), TimeUnit.SECONDS)
         .build()
 
     /**

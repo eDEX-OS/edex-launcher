@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
-// Pairing (PROTOCOL §7): connect over the first link that works (LAN, tailnet, then the relay rendezvous),
+// Pairing (PROTOCOL §7): connect over the first link that works (LAN, tailnet, Bluetooth, then the relay
+// rendezvous; §7.2),
 // pin the laptop's fingerprint from the QR code, send pair.request, show the SAS and wait for the laptop.
 // The pairing is only saved once the user has also confirmed on the phone (the laptop named in a QR code
 // could be anyone's, and it is the one confirming on its side).
@@ -61,6 +62,14 @@ object LinkPairing {
             if (conn != null) break
         }
         job.ensureActive()
+        // §7.2: then Bluetooth, when the code carries the laptop's address and Bluetooth is usable (the laptop
+        // accepts pair.request on its Bluetooth listeners like on TCP). Connect and TLS are bounded in BtLink.
+        val btAddr = uri.bt
+        if (conn == null && btAddr != null && BtLink.available(context)) {
+            conn = try { BtLink.dial(context, tls, btAddr) }
+            catch (e: Exception) { if (e.isPinMismatch()) throw PairingException(PIN_MSG); lastError = e; null }
+        }
+        job.ensureActive()
         if (conn == null) {
             // §7.1: without `r` in the code, the fixed relay.
             conn = try { RelayDialer(identity).rendezvous(uri.relay ?: dev.nullsect0r.edex.link.proto.Link.RELAY_URL, tls, uri.code, waitS = 30) }
@@ -106,7 +115,7 @@ object LinkPairing {
                         deviceId = b["device_id"]?.jsonPrimitive?.content ?: uri.deviceId,
                         name = b["name"]?.jsonPrimitive?.content ?: uri.name,
                         pairId = b["pair_id"]?.jsonPrimitive?.content ?: Crypto.pairId(uri.fp, identity.fingerprint),
-                        relay = b["relay"]?.jsonPrimitive?.content ?: uri.relay,
+                        relay = dev.nullsect0r.edex.link.proto.Link.safeRelay(b["relay"]?.jsonPrimitive?.content) ?: uri.relay,
                         candidates = uri.bt?.let { """{"bt":{"addr":"$it"}}""" },
                         hosts = uri.hosts.joinToString(","),
                         port = uri.port,

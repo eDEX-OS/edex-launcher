@@ -91,8 +91,7 @@ object LinkPermissions {
     }
 
     fun label(permission: String): String = when (permission) {
-        Manifest.permission.BLUETOOTH_SCAN, Manifest.permission.BLUETOOTH_CONNECT,
-        Manifest.permission.BLUETOOTH_ADVERTISE -> "Nearby devices (Bluetooth)"
+        Manifest.permission.BLUETOOTH_SCAN, Manifest.permission.BLUETOOTH_CONNECT -> "Nearby devices (Bluetooth)"
         Manifest.permission.NEARBY_WIFI_DEVICES -> "Nearby Wi-Fi devices"
         LOCAL_NETWORK -> "Local network"
         Manifest.permission.POST_NOTIFICATIONS -> "Notifications"
