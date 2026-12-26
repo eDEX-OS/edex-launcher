@@ -1,0 +1,2 @@
+• Live background: "My video" loops any video from your phone, muted and theme-tinted, only while visible
+• Live background: import a depth wallpaper pack (.evopack.zip) with parallax that follows your gestures

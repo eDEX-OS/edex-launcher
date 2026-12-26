@@ -48,6 +48,7 @@ path = [
     "data/themes/src/main/java/de/mm20/launcher2/themes/colors/EdexColors.kt",
     "data/themes/src/main/java/de/mm20/launcher2/themes/colors/EdexPalettes.kt",
     "scripts/gen_edex_palettes.py",
+    "fastlane/metadata/android/**",
     "scripts/edex-*.sh",
     "scripts/ci/**",
     "docs/RELEASING.md",
