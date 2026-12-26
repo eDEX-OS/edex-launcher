@@ -5,7 +5,6 @@ package de.mm20.launcher2.ui.edex.aetheris
 
 import android.Manifest
 import android.content.Intent
-import android.net.Uri
 import android.os.Build
 import android.os.Bundle
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -90,6 +89,9 @@ class AetherisActivity : BaseActivity() {
             finish(); return
         }
         intentState.value = intent
+        // Tapjacking: any app can prefill the pair screen with a link, so an overlay drawn over this window
+        // mustn't be able to press PAIR / REPLACE PAIRING for the user (Android < 12 doesn't block it).
+        window.decorView.filterTouchesWhenObscured = true
         setContent {
             AeTheme {
                 val paired by store.paired.collectAsState()
@@ -108,7 +110,7 @@ class AetherisActivity : BaseActivity() {
                             initialServer = i?.data?.getQueryParameter("server"),
                             initialCode = i?.data?.getQueryParameter("code"),
                             fromLink = pairLink,
-                            replacing = if (paired) store.server?.let(::hostOf) else null,
+                            replacing = if (paired) store.server?.let(::fullAddress) else null,
                             signedOut = !paired && store.signedOut,
                             onCancel = if (paired) ({ intentState.value = null }) else null,
                         ) { server, code ->
@@ -162,10 +164,9 @@ private fun AeButton(text: String, enabled: Boolean = true, color: androidx.comp
     ) { Text(text, style = Ae.control, color = if (enabled) color else Ae.label) }
 }
 
-/** The host a server address points at (what the owner should check before pairing). */
-private fun hostOf(server: String): String =
-    runCatching { Uri.parse(AetherisClient.normalise(server)).host }.getOrNull()?.takeIf { it.isNotBlank() }
-        ?: server.trim().removePrefix("https://")
+/** The full address the launcher would pair with (scheme, host, port and path: what the owner should check). */
+private fun fullAddress(server: String): String =
+    runCatching { AetherisClient.normalise(server) }.getOrNull()?.takeIf { it.isNotBlank() } ?: server.trim()
 
 @Composable
 private fun PairScreen(
@@ -212,7 +213,7 @@ private fun PairScreen(
         SectionLabel("PAIRING CODE")
         AeField(code, { code = it }, "ABCD2345", label = "Pairing code")
         if (fromLink && server.isNotBlank()) {
-            Text("Pair with ${hostOf(server)}?", style = Ae.body, modifier = Modifier.padding(top = 20.dp))
+            Text("Pair with ${fullAddress(server)}?", style = Ae.body, modifier = Modifier.padding(top = 20.dp))
         }
         if (replacing != null) {
             Text("This replaces your pairing with $replacing.", style = Ae.small, color = Ae.danger, modifier = Modifier.padding(top = 8.dp))

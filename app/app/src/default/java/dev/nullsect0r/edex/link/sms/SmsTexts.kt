@@ -309,21 +309,23 @@ class SmsTexts(private val host: TextsHost) : TextsSource {
         val body = b["body"]?.jsonPrimitive?.content ?: ""
         val attachments = (b["attachments"] as? JsonArray)?.size ?: 0
         val started = System.currentTimeMillis()
+        // What the radio would actually dial (see SmsGuard.normalize); null = refused.
+        val number = to.singleOrNull()?.let(SmsGuard::normalize)
         val result = runCatching {
             require(can(Manifest.permission.SEND_SMS)) { "SMS permission missing" }
             require(attachments == 0) { "Sending MMS attachments isn't supported by the SMS fallback" }
             require(to.isNotEmpty() && body.isNotEmpty()) { "empty" }
             // Several addresses would go out as separate 1:1 texts, not a group message.
             require(to.size == 1) { "Group texts aren't supported by the SMS fallback" }
-            require(!SmsGuard.isShortCode(to[0])) { "Texts to short codes aren't sent from the laptop" }
+            require(number != null) { "Texts to short codes aren't sent from the laptop" }
             val now = System.currentTimeMillis()
             require(perMinute.tryAcquire(now) && perHour.tryAcquire(now)) { "Too many texts from the laptop; try again later" }
             val sms = if (Build.VERSION.SDK_INT >= 31) context.getSystemService(SmsManager::class.java) else @Suppress("DEPRECATION") SmsManager.getDefault()
-            sms.sendMultipartTextMessage(to[0], null, sms.divideMessage(body), null, null)
-            notifySent(clientId, to[0], body)
+            sms.sendMultipartTextMessage(number, null, sms.divideMessage(body), null, null)
+            notifySent(clientId, number, body)
         }
         // The system writes what we sent to the provider (we aren't the default SMS app); report that row.
-        val message = if (result.isSuccess) sentRow(to.first(), body, started) else null
+        val message = if (result.isSuccess) sentRow(number!!, body, started) else null
         session.send("text.send.result", buildJsonObject {
             put("client_id", JsonPrimitive(clientId)); put("ok", JsonPrimitive(result.isSuccess))
             put("message", message ?: JsonNull)
@@ -336,10 +338,16 @@ class SmsTexts(private val host: TextsHost) : TextsSource {
         val nm = context.getSystemService(NotificationManager::class.java)
         nm.createNotificationChannel(NotificationChannel(CHANNEL, "eDEX Link texts sent from the laptop", NotificationManager.IMPORTANCE_LOW))
         val who = contactName(address)?.let { "$it ($address)" } ?: address
+        // Private: the lock screen shows only that a text went out, not to whom or what it said.
+        val public = NotificationCompat.Builder(context, CHANNEL)
+            .setSmallIcon(android.R.drawable.stat_notify_chat)
+            .setContentTitle("Text sent from the laptop").setContentText("Unlock to see it")
+            .setCategory(NotificationCompat.CATEGORY_MESSAGE).build()
         nm.notify("edexlink-sms:$clientId", NOTIFICATION_ID, NotificationCompat.Builder(context, CHANNEL)
             .setSmallIcon(android.R.drawable.stat_notify_chat)
             .setContentTitle("Sent from laptop to $who")
             .setContentText(body).setStyle(NotificationCompat.BigTextStyle().bigText(body))
+            .setVisibility(NotificationCompat.VISIBILITY_PRIVATE).setPublicVersion(public)
             .setCategory(NotificationCompat.CATEGORY_MESSAGE).setAutoCancel(true).build())
     }
 

@@ -105,7 +105,7 @@ object LinkPairing {
                         deviceId = b["device_id"]?.jsonPrimitive?.content ?: uri.deviceId,
                         name = b["name"]?.jsonPrimitive?.content ?: uri.name,
                         pairId = b["pair_id"]?.jsonPrimitive?.content ?: Crypto.pairId(uri.fp, identity.fingerprint),
-                        relay = b["relay"]?.jsonPrimitive?.content ?: uri.relay,
+                        relay = dev.nullsect0r.edex.link.proto.Link.safeRelay(b["relay"]?.jsonPrimitive?.content) ?: uri.relay,
                         candidates = uri.bt?.let { """{"bt":{"addr":"$it"}}""" },
                         hosts = uri.hosts.joinToString(","),
                         port = uri.port,
