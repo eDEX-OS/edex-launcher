@@ -24,14 +24,18 @@ object DesktopLaunch {
      * Bounds for a new app window: ~60 % of the display, cascaded. Only honoured when the display's windowing mode
      * is freeform (desktop windowing); on a fullscreen display the system ignores them and the app fills it.
      */
-    fun nextBounds(displayWidth: Int, displayHeight: Int): Rect {
+    fun nextBounds(displayWidth: Int, displayHeight: Int): Rect =
+        nextBoundsLtrb(displayWidth, displayHeight).let { Rect(it[0], it[1], it[2], it[3]) }
+
+    /** [nextBounds] as left, top, right, bottom (no android.graphics, for tests). */
+    fun nextBoundsLtrb(displayWidth: Int, displayHeight: Int): IntArray {
         val w = (displayWidth * 0.6f).toInt()
         val h = (displayHeight * 0.65f).toInt()
         val step = (displayWidth / 40).coerceAtLeast(24)
         val n = cascade++ % 6
         val left = displayWidth / 8 + n * step
         val top = displayHeight / 10 + n * step
-        return Rect(left, top, (left + w).coerceAtMost(displayWidth), (top + h).coerceAtMost(displayHeight))
+        return intArrayOf(left, top, (left + w).coerceAtMost(displayWidth), (top + h).coerceAtMost(displayHeight))
     }
 
     fun options(displayId: Int, bounds: Rect?): ActivityOptions {

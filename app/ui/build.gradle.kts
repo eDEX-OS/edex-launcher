@@ -132,6 +132,7 @@ dependencies {
     implementation(project(":edex:aetheris"))
     implementation(project(":edex:link"))
     implementation(project(":edex:linux"))
+    testImplementation(libs.bundles.tests) // eDEX desktop window-manager tests
     implementation(project(":data:applications"))
     implementation(project(":data:appshortcuts"))
     implementation(project(":data:calculator"))
