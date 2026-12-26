@@ -30,6 +30,7 @@ import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
@@ -123,10 +124,13 @@ class LinkManager(
         runCatching { onLinks() }
     }
 
+    /** A link.p2p.* body for the log, without the Wi-Fi passphrase. */
+    private fun p2pLogBody(b: JsonObject) = JsonObject(b.mapValues { (k, v) -> if (k == "passphrase") JsonPrimitive("***") else v })
+
     /** Wi-Fi Direct / hotspot for bulk (§6.4). */
     private val p2pRadio = AndroidP2pRadio(context)
     private val p2p: P2pController = P2pController(p2pRadio, object : P2pHost {
-        override fun send(t: String, b: JsonObject) = session.sendControl(t, b)
+        override fun send(t: String, b: JsonObject) { Log.d("EdexLink", "p2p: -> $t ${p2pLogBody(b)}"); session.sendControl(t, b) }
         override suspend fun dial(host: String, port: Int, timeoutMs: Long): Boolean {
             val peer = store.peer.value ?: return false
             _state.value = LinkState.Connecting("p2p")
@@ -260,6 +264,7 @@ class LinkManager(
         scope.launch { loop() }
         scope.launch {
             for (env in controls) {
+                if (env.t.startsWith("link.p2p.")) Log.d("EdexLink", "p2p: <- ${env.t} ${p2pLogBody(env.b)}")
                 runCatching { if (env.t == "link.candidates") p2p.onCandidates(env.b) else p2p.onControl(env.t, env.b) }
                     .onFailure { Log.w("EdexLink", "control ${env.t}", it) }
                 policyWake.trySend(Unit)
