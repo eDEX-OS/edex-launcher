@@ -79,13 +79,20 @@ class RelayDialer(private val identity: DeviceIdentity) {
      * launcher's memory): on overflow the socket is dropped. Binary messages before the
      * relay reported the peer present are discarded, nobody reads them yet.
      */
-    internal class Socketish(val ws: WebSocket) : Closeable {
+    internal class Socketish(
+        val ws: WebSocket,
+        /** Outbound bytes OkHttp may hold before a write waits (see [output]). */
+        private val sendHighWater: Long = SEND_HIGH_WATER,
+        private val sendStallMs: Long = SEND_STALL_MS,
+    ) : Closeable {
         val control = LinkedBlockingQueue<JsonObject>(CONTROL_MAX)
         val bytes = LinkedBlockingQueue<ByteArray>(BYTES_MAX_MESSAGES)
         private val queuedBytes = java.util.concurrent.atomic.AtomicLong(0)
         /** Set from the listener, in order with the binary messages (the relay's `peer` message). */
         @Volatile var peerPresent = false
         @Volatile var failed: Throwable? = null
+        /** The socket ended (closed, failed or flooded). */
+        @Volatile var isEnded = false; private set
 
         /** A text message from the relay; false if it overflowed (the socket is then closed). */
         fun pushControl(m: JsonObject): Boolean {
@@ -104,6 +111,7 @@ class RelayDialer(private val identity: DeviceIdentity) {
 
         /** The socket ended: wake both readers (room is made for the end markers). */
         fun ended() {
+            isEnded = true
             if (!bytes.offer(END)) { bytes.clear(); queuedBytes.set(0); bytes.offer(END) }
             val closed = buildJsonObject { put("t", JsonPrimitive("closed")) }
             if (!control.offer(closed)) { control.clear(); control.offer(closed) }
@@ -135,7 +143,19 @@ class RelayDialer(private val identity: DeviceIdentity) {
         }
         val output = object : OutputStream() {
             override fun write(b: Int) = write(byteArrayOf(b.toByte()), 0, 1)
+            /**
+             * Blocks while OkHttp already holds [sendHighWater] bytes, like a TCP socket with a full send buffer.
+             * WebSocket.send never blocks: without this a file pump queues up to OkHttp's 16 MiB limit in a second,
+             * every control frame (pong, ack, link.p2p.result) then waits behind it for a minute on a slow relay,
+             * and the next send over the limit makes OkHttp close the socket (the relay link drops mid-transfer).
+             */
             override fun write(b: ByteArray, off: Int, len: Int) {
+                val deadline = System.nanoTime() + sendStallMs * 1_000_000
+                while (ws.queueSize() > 0 && ws.queueSize() + len > sendHighWater) {
+                    if (isEnded) throw IOException("relay closed")
+                    if (System.nanoTime() > deadline) throw IOException("relay stalled")
+                    Thread.sleep(SEND_POLL_MS)
+                }
                 if (!ws.send(b.toByteString(off, len))) throw IOException("relay closed")
             }
         }
@@ -149,6 +169,11 @@ class RelayDialer(private val identity: DeviceIdentity) {
             /** One relay message carries TLS records (≤ ~16 KiB each); anything near a frame's 1 MiB is abuse. */
             const val BYTES_MAX_MESSAGE = 1_100_000
             const val BYTES_MAX_TOTAL = 8L * 1024 * 1024
+            /** Outbound backlog a write may leave in OkHttp's queue (≈ 2–4 s at relay speeds). */
+            const val SEND_HIGH_WATER = 1L * 1024 * 1024
+            /** A backlog that doesn't drain for this long: the relay is gone (the link is closed, then redialled). */
+            const val SEND_STALL_MS = 30_000L
+            const val SEND_POLL_MS = 10L
         }
     }
 
