@@ -62,3 +62,6 @@ All new code lives in `edex/*` modules. Every touched upstream file is listed he
 | `core/base/.../licenses/OpenSourceLicenses.kt` | IBM Plex, ZXing, ZXing Android Embedded entries | in-app credits for eDEX's fonts and libraries |
 | `fastlane/metadata/android/en-US/{full,short}_description.txt` | eDEX text (from `edex/store/listing.md`, F-Droid build specifics) | F-Droid listing |
 | `app/ui/.../launcher/search/common/grid/GridItem.kt` | item popup card always opaque (was `transparency.elevatedSurface`) | readability: with the semi-transparent scheme the results behind showed through the popup text (looks × palettes check) |
+| `app/ui/.../launcher/SharedLauncherActivity.kt` | `DesktopDisplayWatcher.register(this)` (1 line) | eDEX desktop: launch-on-display fallback for external monitors |
+| `app/ui/.../settings/homescreen/HomescreenSettingsScreen.kt` | "External displays" category → `EdexDesktopPreferences()` (1 line) | eDEX desktop settings |
+| `app/ui/src/main/AndroidManifest.xml` | `EdexDesktopActivity` + `EdexSecondaryHome` alias (SECONDARY_HOME) | eDEX desktop on external displays |

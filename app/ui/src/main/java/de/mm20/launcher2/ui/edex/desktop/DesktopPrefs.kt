@@ -34,9 +34,10 @@ object DesktopPrefs {
     /**
      * Fallback for devices that ignore our SECONDARY_HOME (config_useSystemProvidedLauncherForSecondary): when an
      * external display appears, the phone launcher opens the desktop activity on it with setLaunchDisplayId.
-     * Off by default, because where SECONDARY_HOME works this would put a second copy on top of it.
+     * On by default: it only acts if no eDEX desktop appeared on the display within a grace period, so where
+     * SECONDARY_HOME works it does nothing.
      */
-    fun isFallbackAutoOpen(context: Context): Boolean = prefs(context).getBoolean(KEY_FALLBACK, false)
+    fun isFallbackAutoOpen(context: Context): Boolean = prefs(context).getBoolean(KEY_FALLBACK, true)
 
     fun setFallbackAutoOpen(context: Context, on: Boolean) = prefs(context).edit { putBoolean(KEY_FALLBACK, on) }
 }

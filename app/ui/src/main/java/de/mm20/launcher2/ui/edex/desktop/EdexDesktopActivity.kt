@@ -63,7 +63,13 @@ class EdexDesktopActivity : AppCompatActivity() {
             finish()
             return
         }
+        DesktopDisplayWatcher.desktopsOn.add(displayId)
         setContent { Desktop(wm, displayId, fallback) }
+    }
+
+    override fun onDestroy() {
+        if (!isChangingConfigurations) DesktopDisplayWatcher.desktopsOn.remove(displayId)
+        super.onDestroy()
     }
 
     override fun onNewIntent(intent: Intent) {

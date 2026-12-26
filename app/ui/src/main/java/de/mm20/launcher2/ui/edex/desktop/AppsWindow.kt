@@ -29,6 +29,7 @@ import androidx.compose.foundation.text.BasicText
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -54,21 +55,23 @@ class DeskAppEntry(
 )
 
 /**
- * Hook for "Linux apps": a source that can later list Linux .desktop entries (e.g. from a proot/chroot via Termux)
- * and launch them through Termux:X11 on this display. Not implemented here; [LinuxApps.source] stays null until a
- * Linux integration registers one.
+ * Hook for "Linux apps" (Termux + Termux:X11 + proot Debian, one Termux:X11 window per app). The `edex/linux`
+ * module (branch `linux-bridge`) provides `LinuxApps.list(): Flow<List<LinuxApp>>`, `launch(app, displayId, bounds)`
+ * and `stopAll()`; once it lands, an adapter registers itself as [DeskLinuxBridge.source]. Until then the Linux tab
+ * explains that Linux apps aren't set up.
  */
-interface LinuxAppSource {
-    data class Entry(val name: String, val exec: String, val iconPath: String?)
-    /** Whether the integration is installed and ready (e.g. Termux + Termux:X11 present, distro set up). */
+interface DeskLinuxSource {
+    data class App(val id: String, val name: String, val icon: ImageBitmap?)
+    /** Termux + Termux:X11 present and the Linux environment set up. */
     fun available(context: Context): Boolean
-    suspend fun list(context: Context): List<Entry>
-    /** Launch [entry] so its X11 window appears on [displayId]. Returns false on failure. */
-    fun launch(context: Context, entry: Entry, displayId: Int): Boolean
+    fun list(context: Context): kotlinx.coroutines.flow.Flow<List<App>>
+    /** Starts [app]; its Termux:X11 window opens on [displayId] within [bounds] (display px). */
+    fun launch(context: Context, app: App, displayId: Int, bounds: android.graphics.Rect?): Boolean
+    fun stopAll(context: Context)
 }
 
-object LinuxApps {
-    @Volatile var source: LinuxAppSource? = null
+object DeskLinuxBridge {
+    @Volatile var source: DeskLinuxSource? = null
 }
 
 private enum class AppTab { Android, Linux }
@@ -144,7 +147,7 @@ fun AppsWindow(displayId: Int) {
                     }
                 }
             }
-            AppTab.Linux -> LinuxTab(displayId)
+            AppTab.Linux -> LinuxTab(displayId, query)
         }
         status?.let { BasicText(it, Modifier.padding(top = 4.dp), style = DeskStyle.label) }
     }
@@ -167,23 +170,32 @@ private fun AppCell(app: DeskAppEntry, onClick: () -> Unit) {
 }
 
 @Composable
-private fun LinuxTab(displayId: Int) {
+private fun LinuxTab(displayId: Int, query: String) {
     val context = LocalContext.current
-    val src = LinuxApps.source
+    val src = DeskLinuxBridge.source
     if (src == null || !src.available(context)) {
         BasicText(
-            "Linux apps are not set up yet.\nThis tab will list desktop entries from a Linux environment " +
-                "(Termux + Termux:X11) and open them on this display.",
+            "Linux apps are not set up yet.\nThis tab will list desktop apps from a Linux environment " +
+                "(Termux + Termux:X11 + Debian) and open each one as a window on this display.",
             style = DeskStyle.body.copy(color = DeskStyle.dim),
         )
         return
     }
-    var entries by remember { mutableStateOf<List<LinuxAppSource.Entry>>(emptyList()) }
-    LaunchedEffect(src) { entries = runCatching { src.list(context) }.getOrDefault(emptyList()) }
-    LazyVerticalGrid(GridCells.Adaptive(120.dp), Modifier.fillMaxSize()) {
-        items(entries, key = { it.exec }) { e ->
-            Box(Modifier.clickable { src.launch(context, e, displayId) }.padding(8.dp)) {
-                BasicText(e.name, style = DeskStyle.body)
+    val entries by remember(src) { src.list(context) }.collectAsState(emptyList())
+    val shown = if (query.isBlank()) entries else entries.filter { it.name.contains(query.trim(), ignoreCase = true) }
+    LazyVerticalGrid(GridCells.Adaptive(96.dp), Modifier.fillMaxSize()) {
+        items(shown, key = { it.id }) { e ->
+            Column(
+                Modifier.clickable {
+                    val dm = context.resources.displayMetrics
+                    src.launch(context, e, displayId, DesktopLaunch.nextBounds(dm.widthPixels, dm.heightPixels))
+                }.padding(6.dp),
+                horizontalAlignment = Alignment.CenterHorizontally,
+            ) {
+                if (e.icon != null) Image(e.icon, e.name, Modifier.size(44.dp))
+                else Box(Modifier.size(44.dp).background(DeskStyle.accentFaint))
+                Spacer(Modifier.height(4.dp))
+                BasicText(e.name, style = DeskStyle.label.copy(color = DeskStyle.text, textAlign = TextAlign.Center), maxLines = 2)
             }
         }
     }
