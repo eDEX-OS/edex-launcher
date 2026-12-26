@@ -1,0 +1,54 @@
+#!/data/data/com.termux/files/usr/bin/bash
+# SPDX-License-Identifier: AGPL-3.0-or-later
+# edex-stop <app-id> | --all [--quiet]: stops a Linux app started by edex-run, its X server and its Termux:X11
+# window. --all stops every one of them, releases the wake lock and stops PulseAudio (used on undock).
+set -uo pipefail
+# shellcheck source=edex-common.sh
+. "$HOME/.edex/lib/edex-common.sh"
+
+all=0 quiet=0 ids=()
+for a in "$@"; do
+    case "$a" in
+        --all) all=1 ;;
+        --quiet) quiet=1 ;;
+        -*) edex_die "unknown option $a" ;;
+        *) edex_valid_id "$a" || edex_die "invalid app id '$a'"; ids+=("$a") ;;
+    esac
+done
+[ "$all" = 1 ] || [ ${#ids[@]} -gt 0 ] || edex_die "usage: edex-stop <app-id>... | --all"
+
+# Kills a pid and its process group (edex-run starts everything with setsid).
+kill_tree() {
+    local pid="$1"
+    edex_pid_alive "$pid" || return 0
+    kill -TERM -- "-$pid" 2>/dev/null || kill -TERM "$pid" 2>/dev/null
+    for _ in 1 2 3 4 5 6 7 8 9 10; do edex_pid_alive "$pid" || return 0; sleep 0.2; done
+    kill -KILL -- "-$pid" 2>/dev/null || kill -KILL "$pid" 2>/dev/null
+}
+
+stop_tag() {
+    local tag="$1" n
+    kill_tree "$(edex_read_pid "$EDEX_STATE/$tag.apid")"
+    kill_tree "$(edex_read_pid "$EDEX_STATE/$tag.xpid")"
+    rm -f "$EDEX_STATE/$tag.apid" "$EDEX_STATE/$tag.xpid"
+    n=$(awk -v t="$tag" '$1 == t { print $2; exit }' "$EDEX_STATE/displays" 2>/dev/null)
+    [ -n "$n" ] && rm -f "$TMPDIR/.X11-unix/X$n" "$TMPDIR/.X$n-lock"
+    # Close the window (Termux:X11 LorieApp: ACTION_STOP + document_tag -> finishAffinity()).
+    command -v am >/dev/null &&
+        am broadcast -a com.termux.x11.ACTION_STOP -p com.termux.x11 --es document_tag "$tag" >/dev/null 2>&1
+    [ "$quiet" = 1 ] || echo "stopped $tag"
+}
+
+if [ "$all" = 1 ]; then
+    shopt -s nullglob
+    for f in "$EDEX_STATE"/*.xpid "$EDEX_STATE"/*.apid; do
+        t=$(basename "$f"); t="${t%.*}"
+        [ -e "$f" ] && stop_tag "$t"
+    done
+    command -v termux-wake-unlock >/dev/null && termux-wake-unlock >/dev/null 2>&1
+    command -v pulseaudio >/dev/null && pulseaudio --kill >/dev/null 2>&1
+    [ "$quiet" = 1 ] || echo "all stopped"
+else
+    for id in "${ids[@]}"; do stop_tag "$(edex_tag "$id")"; done
+fi
+exit 0
