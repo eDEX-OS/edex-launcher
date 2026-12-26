@@ -229,8 +229,9 @@ def batterystats(uid):
         try:
             if t == "wua":  # wakeup alarm: name, count
                 r["wakeup_alarms"] += int(f[-1])
-            elif t == "wl":  # name, full ms, f, count, partial ms, p, count, ...
-                r["wakelock_ms"] += int(f[8]); r["wakelock_count"] += int(f[10])
+            elif t == "wl":  # name, full ms, f, count, cur, max, total, p, partial ms, count, cur, max, total, bp, ...
+                i = f.index("p", 5)
+                r["wakelock_ms"] += int(f[i + 1]); r["wakelock_count"] += int(f[i + 2])
             elif t == "jb":  # name, ms, count
                 r["job_ms"] += int(f[5]); r["jobs"] += int(f[6])
             elif t == "nt":  # mobile rx, mobile tx, wifi rx, wifi tx, ...
@@ -301,7 +302,7 @@ def sample():
         fdl = sh(f"ls -l /proc/{pid}/fd | sed 's/.*-> //' | sed 's/[0-9]\\+/N/g' | sort | uniq -c | sort -rn")
         with open(os.path.join(a.out, f"fds-{sample_n:03d}.txt"), "w") as f:
             f.write(fdl)
-    uid = re.search(r"userId=(\d+)", sh(f"dumpsys package {a.pkg} | grep userId= | head -1"))
+    uid = re.search(r"(?:userId|appId)=(\d+)", sh(f"dumpsys package {a.pkg} | grep -E 'userId=|appId=' | head -1"))
     bs = batterystats(uid.group(1)) if uid else {}
     crash, anr, strict = logcat_counts()
     row = dict(ts=now(), elapsed_s=int(time.time() - T0), phase=phase, screen=int(screen_on), pid=pid,
