@@ -408,7 +408,7 @@ class LinkManager(
         var backoff = 1000L
         while (scope.isActive) {
             val peer = store.peer.value
-            if (peer == null) { publish(); wake.receive(); continue }
+            if (peer == null || forgetting) { publish(); wake.receive(); continue }
             noLinkRetryAt.let { at -> if (at > 0 && System.currentTimeMillis() >= at) { noLinkRetryAt = 0; relayTrigger.compareAndSet(null, RelayPolicy.Trigger.NoLink) } }
             val tls = LinkTls(identity, peer.fp)
             val (lan, tail, relayUrl) = candidates(peer)
@@ -444,7 +444,7 @@ class LinkManager(
             }
             val trigger = relayTrigger.get()
             // Unpaired (or revoked) while dialling above: don't touch the relay with the old pair.
-            if (store.peer.value == null) continue
+            if (store.peer.value == null || forgetting) continue
             if (trigger != null && (!added || trigger == RelayPolicy.Trigger.Bulk)) {
                 relayTrigger.compareAndSet(trigger, null)
                 val now = session.openLinks() - "relay"
@@ -515,6 +515,7 @@ class LinkManager(
 
     private fun tryTcp(tls: LinkTls, list: List<LinkCandidate>): Boolean {
         for (c in list) {
+            if (forgetting) return false
             _state.value = LinkState.Connecting(c.link)
             val net = if (c.link == "lan") localNet else null
             val ok = runCatching { session.attach(TcpDialer.dial(tls, c.link, c.host, c.port, network = net)); true }
@@ -534,6 +535,9 @@ class LinkManager(
      * Unpair: tell the laptop (reliable), drop the relay registration and every local trace. With no link up,
      * waits up to [reachMs] for one (the loop dials, and looks at the relay) so pair.revoke has a way out.
      */
+    /** Set once pair.revoke went out: the dial loop stops dialling (see [forget]). */
+    @Volatile private var forgetting = false
+
     suspend fun forget(notifyLaptop: Boolean = true, reachMs: Long = 0) {
         val peer = store.peer.value
         if (notifyLaptop && peer != null) {
@@ -541,7 +545,12 @@ class LinkManager(
                 requestRelayCheck(RelayPolicy.Trigger.Start)
                 withTimeoutOrNull(reachMs) { while (session.active.let { it == null || it.isClosed }) delay(250) }
             }
-            if (session.active.let { it != null && !it.isClosed }) runCatching { session.send("pair.revoke", JsonObject(emptyMap())); delay(800) }
+            if (session.active.let { it != null && !it.isClosed }) {
+                // The laptop closes the link when pair.revoke arrives: the dial loop mustn't redial it meanwhile
+                // (with the pairing it just revoked, and the identity that's about to be deleted).
+                forgetting = true
+                runCatching { session.send("pair.revoke", JsonObject(emptyMap())); delay(800) }
+            }
             else Log.i("EdexLink", "unpair: laptop not reachable, it keeps the pairing until removed there")
         }
         val relayUrl = Link.safeRelay(peer?.relay)
@@ -549,6 +558,7 @@ class LinkManager(
         // Forget the peer before closing: a closed link wakes the dial loop, which must find nothing to dial
         // (it otherwise redials the laptop with the identity that's about to be deleted).
         store.clear()
+        forgetting = false // nothing left to dial now; a new pairing on this manager dials again
         runCatching { p2p.shutdown() }
         session.closeAll()
         peer?.let { p -> btAddress(p)?.let { runCatching { BtLink.unbond(context, it.first) } } }
