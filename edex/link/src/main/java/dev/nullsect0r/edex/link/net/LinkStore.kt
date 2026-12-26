@@ -219,3 +219,17 @@ internal fun withBtPsm(candidatesJson: String, psm: Int): String? {
     val nbt = kotlinx.serialization.json.JsonObject(bt + ("psm" to kotlinx.serialization.json.JsonPrimitive(psm)))
     return kotlinx.serialization.json.JsonObject(c + ("bt" to nbt)).toString()
 }
+
+/**
+ * The laptop's new link.candidates [b] merged with the stored ones: a BT address from the QR code (`{"addr"}`
+ * only) is kept when the laptop doesn't send one (older laptops, no adapter seen yet). A BT entry the laptop
+ * sent itself (it carries `rfcomm_uuid`) is dropped once the laptop stops sending it: Bluetooth was disabled
+ * there or its adapter went away, and blind dials to it only wake the radio.
+ */
+internal fun mergeLinkCandidates(oldJson: String?, b: kotlinx.serialization.json.JsonObject): kotlinx.serialization.json.JsonObject {
+    if (b["bt"] != null) return b
+    val old = oldJson?.let { runCatching { Link.json.parseToJsonElement(it) as? kotlinx.serialization.json.JsonObject }.getOrNull() }
+    val oldBt = old?.get("bt") as? kotlinx.serialization.json.JsonObject ?: return b
+    if (oldBt["rfcomm_uuid"] != null) return b
+    return kotlinx.serialization.json.JsonObject(b + ("bt" to oldBt))
+}

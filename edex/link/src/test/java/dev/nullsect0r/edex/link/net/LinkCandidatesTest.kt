@@ -9,6 +9,24 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class LinkCandidatesTest {
+    private fun obj(s: String) = Link.json.parseToJsonElement(s) as kotlinx.serialization.json.JsonObject
+
+    @Test fun qrBtAddressKeptWhenLaptopSendsNone() {
+        val m = mergeLinkCandidates("""{"bt":{"addr":"AA:BB:CC:DD:EE:FF"}}""", obj("""{"lan":[]}"""))
+        assertTrue(m.toString(), m["bt"] != null)
+    }
+
+    @Test fun laptopBtEntryDroppedWhenLaptopStopsSendingIt() {
+        val old = """{"lan":[],"bt":{"addr":"AA:BB:CC:DD:EE:FF","rfcomm_uuid":"u","psm":129}}"""
+        assertNull(mergeLinkCandidates(old, obj("""{"lan":[]}"""))["bt"])
+    }
+
+    @Test fun newBtEntryWins() {
+        val m = mergeLinkCandidates("""{"bt":{"addr":"AA:BB:CC:DD:EE:FF"}}""", obj("""{"bt":{"addr":"11:22:33:44:55:66","rfcomm_uuid":"u","psm":0}}"""))
+        assertTrue(m.toString().contains("11:22:33:44:55:66"))
+        assertEquals(m, mergeLinkCandidates(null, m))
+    }
+
     @Test fun tailnetIpv4Boundaries() {
         for (h in listOf("100.64.0.0", "100.64.0.1", "100.100.100.100", "100.127.255.255"))
             assertTrue(h, isTailnetHost(h))

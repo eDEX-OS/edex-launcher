@@ -170,11 +170,8 @@ class LinkSession(
         }
     }
 
-    /** Keeps a BT address learned from the QR code when the laptop's candidates don't carry one. */
     private fun mergeCandidates(b: JsonObject) {
-        val old = store.peer.value?.candidates?.let { runCatching { Link.json.parseToJsonElement(it).jsonObject }.getOrNull() }
-        val merged = if (b["bt"] == null && old?.get("bt") != null) JsonObject(b + ("bt" to old["bt"]!!)) else b
-        store.setCandidates(merged.toString())
+        store.setCandidates(mergeLinkCandidates(store.peer.value?.candidates, b).toString())
     }
 
     private fun markFeature() { lastFeatureMs = System.currentTimeMillis(); runCatching { onActivity() } }
