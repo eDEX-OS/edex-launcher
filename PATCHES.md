@@ -64,7 +64,15 @@ All new code lives in `edex/*` modules. Every touched upstream file is listed he
 | `core/base/.../licenses/OpenSourceLicenses.kt` | IBM Plex, ZXing, ZXing Android Embedded entries | in-app credits for eDEX's fonts and libraries |
 | `fastlane/metadata/android/en-US/{full,short}_description.txt` | eDEX text (from `edex/store/listing.md`, F-Droid build specifics) | F-Droid listing |
 | `app/ui/.../launcher/search/common/grid/GridItem.kt` | item popup card always opaque (was `transparency.elevatedSurface`) | readability: with the semi-transparent scheme the results behind showed through the popup text (looks × palettes check) |
+| `app/ui/.../launcher/SharedLauncherActivity.kt` | `DesktopDisplayWatcher.register(this)` (1 line) | eDEX desktop: launch-on-display fallback for external monitors |
+| `app/ui/.../settings/homescreen/HomescreenSettingsScreen.kt` | "External displays" category → `EdexDesktopPreferences()` (1 line) | eDEX desktop settings |
+| `app/ui/src/main/AndroidManifest.xml` | `EdexDesktopActivity` + `EdexSecondaryHome` alias (SECONDARY_HOME) | eDEX desktop on external displays |
 | `app/ui/.../launcher/scaffold/LauncherScaffold.kt` (ui-fixes) | `LaunchedEffect` publishing page progress to `EdexScaffoldProgress` | Classic HUD strip steps aside while search/drawer/widgets are open (new: `ui/edex/EdexScaffoldProgress.kt`) |
 | `app/ui/.../launcher/scaffold/LauncherScaffold.kt`, `app/ui/.../launcher/SharedLauncherActivity.kt` (ui-fixes) | `ScaffoldConfiguration.barBackdropColor` (background at its transparency over the wallpaper colour) picks status/nav icon colour over secondary pages | light themes with search open: dark nav icons on the grey semi-transparent backdrop were low-contrast |
 | `app/app/.../debug/Debug.kt` | dropped the StrictMode setup (log line stays) | debug-only StrictMode now comes from `DebugStrictMode` provider in `app/ui/src/debug` (starts before Koin, targeted VM policy); release builds never ran it |
 | `app/ui/build.gradle.kts`, `gradle/libs.versions.toml` | `ui-tooling` → `debugImplementation`; `ui-tooling-preview` for `@Preview` | ui-tooling's exported `PreviewActivity` let any app run our composables in release builds (security review L6) |
+| `app/ui/build.gradle.kts` (desktop) | `testImplementation(libs.bundles.tests)` | eDEX desktop unit tests |
+| `settings.gradle.kts`, `app/ui/build.gradle.kts` (linux-bridge) | include/depend on `:edex:linux` | Linux apps via Termux + Termux:X11 (new: `edex/linux/*`, `app/ui/.../edex/linux/*`; permission + `<queries>` in `app/app/src/{default,fdroid}/AndroidManifest.xml` only) |
+| `app/ui/.../settings/SettingsActivity.kt` (linux-bridge) | `LinuxSettingsRoute` entry + `edex_linux` start route | Linux apps settings page |
+| `app/ui/.../settings/integrations/IntegrationsSettingsScreen.kt` (linux-bridge) | Linux apps entry (1 line; hidden in the Play build) | Linux apps |
+| `app/ui/.../settings/SettingsActivity.kt` (desktop) | `edex_desktop` start route → Home screen settings | open the "External displays" settings by intent |

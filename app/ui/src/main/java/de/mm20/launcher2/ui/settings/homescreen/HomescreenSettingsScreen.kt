@@ -87,6 +87,7 @@ fun HomescreenSettingsScreen() {
 
     PreferenceScreen(title = stringResource(id = R.string.preference_screen_homescreen)) {
         item { PreferenceCategory { de.mm20.launcher2.ui.edex.EdexHomeWidgetPreference() } } // eDEX
+        item { PreferenceCategory(title = "External displays") { de.mm20.launcher2.ui.edex.desktop.EdexDesktopPreferences() } } // eDEX desktop
         item {
             PreferenceCategory {
                 SwitchPreference(

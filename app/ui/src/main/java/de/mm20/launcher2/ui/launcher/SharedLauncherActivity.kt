@@ -113,6 +113,7 @@ abstract class SharedLauncherActivity(
             de.mm20.launcher2.ui.edex.update.EdexUpdates.controller?.autoCheck(this@SharedLauncherActivity)
         }
         de.mm20.launcher2.ui.edex.link.LinkSearchActions.register() // eDEX Link search actions
+        de.mm20.launcher2.ui.edex.desktop.DesktopDisplayWatcher.register(this) // eDEX desktop fallback
 
         if (savedInstanceState != null) {
             pauseOnHome = savedInstanceState.getBoolean("pauseOnHome")

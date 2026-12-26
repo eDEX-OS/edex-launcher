@@ -49,6 +49,7 @@ fun IntegrationsSettingsScreen() {
                 )
                 de.mm20.launcher2.ui.edex.aetheris.AetherisPreference() // eDEX
                 de.mm20.launcher2.ui.edex.link.LinkPreference() // eDEX Link
+                de.mm20.launcher2.ui.edex.linux.LinuxPreference() // eDEX Linux apps
                 if (FeatureFlags.feed) {
                     Preference(
                         title = stringResource(R.string.preference_feed_integration),

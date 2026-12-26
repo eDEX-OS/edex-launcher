@@ -1,0 +1,47 @@
+#!/data/data/com.termux/files/usr/bin/bash
+# SPDX-License-Identifier: AGPL-3.0-or-later
+# edex-status [--json]: is the eDEX Linux setup complete, which optional modules are installed, which apps run.
+# eDEX Launcher calls "edex-status --json" over RUN_COMMAND; getting any answer at all proves allow-external-apps
+# and its permission work. No jq needed (it must answer on a half-finished setup too).
+set -uo pipefail
+# shellcheck source=edex-common.sh
+. "$HOME/.edex/lib/edex-common.sh"
+
+json=0
+[ "${1:-}" = --json ] && json=1
+
+setup=false; edex_setup_done && setup=true
+rootfs=$(edex_rootfs)
+distro=""
+# shellcheck source=/dev/null
+[ -n "$rootfs" ] && distro=$(. "$rootfs/etc/os-release" 2>/dev/null && echo "${ID:-}-${VERSION_CODENAME:-}")
+x11=false; command -v termux-x11 >/dev/null && x11=true
+external=false
+grep -Eqs '^[[:space:]]*allow-external-apps[[:space:]]*[=:][[:space:]]*true' "$HOME/.termux/termux.properties" && external=true
+
+modules=""
+for m in $EDEX_MODULES; do
+    v=false; edex_pkg_installed "$(edex_module_package "$m")" && v=true
+    modules="$modules${modules:+,}\"$m\":$v"
+done
+
+running=""
+shopt -s nullglob
+for f in "$EDEX_STATE"/*.xpid; do
+    tag=$(basename "$f" .xpid)
+    edex_pid_alive "$(edex_read_pid "$f")" || continue
+    n=$(awk -v t="$tag" '$1 == t { print $2; exit }' "$EDEX_STATE/displays" 2>/dev/null)
+    running="$running${running:+,}{\"tag\":$(edex_json_str "$tag"),\"display\":${n:-0}}"
+done
+
+if [ "$json" = 1 ]; then
+    printf '{"v":1,"setup":%s,"helpers":%s,"distro":%s,"termuxX11":%s,"allowExternalApps":%s,"modules":{%s},"running":[%s]}\n' \
+        "$setup" "$EDEX_HELPERS_VERSION" "$(edex_json_str "$distro")" "$x11" "$external" "$modules" "$running"
+else
+    echo "setup done:          $setup (helpers v$EDEX_HELPERS_VERSION)"
+    echo "container:           ${distro:-none}"
+    echo "termux-x11 server:   $x11"
+    echo "allow-external-apps: $external"
+    echo "modules:             $modules"
+    echo "running:             ${running:-none}"
+fi
