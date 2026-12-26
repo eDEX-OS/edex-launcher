@@ -338,10 +338,16 @@ class SmsTexts(private val host: TextsHost) : TextsSource {
         val nm = context.getSystemService(NotificationManager::class.java)
         nm.createNotificationChannel(NotificationChannel(CHANNEL, "eDEX Link texts sent from the laptop", NotificationManager.IMPORTANCE_LOW))
         val who = contactName(address)?.let { "$it ($address)" } ?: address
+        // Private: the lock screen shows only that a text went out, not to whom or what it said.
+        val public = NotificationCompat.Builder(context, CHANNEL)
+            .setSmallIcon(android.R.drawable.stat_notify_chat)
+            .setContentTitle("Text sent from the laptop").setContentText("Unlock to see it")
+            .setCategory(NotificationCompat.CATEGORY_MESSAGE).build()
         nm.notify("edexlink-sms:$clientId", NOTIFICATION_ID, NotificationCompat.Builder(context, CHANNEL)
             .setSmallIcon(android.R.drawable.stat_notify_chat)
             .setContentTitle("Sent from laptop to $who")
             .setContentText(body).setStyle(NotificationCompat.BigTextStyle().bigText(body))
+            .setVisibility(NotificationCompat.VISIBILITY_PRIVATE).setPublicVersion(public)
             .setCategory(NotificationCompat.CATEGORY_MESSAGE).setAutoCancel(true).build())
     }
 
