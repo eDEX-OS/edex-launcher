@@ -167,6 +167,7 @@ public class FakeLaptop {
 
     static void handle(SSLSocket s) {
         try {
+            s.setSoTimeout(60_000); // dead-link timer (edex-linkd follows keepalive_s; see link.policy below)
             s.startHandshake();
             System.out.println("TLS ok alpn=" + s.getApplicationProtocol() + " proto=" + s.getSession().getProtocol() + " phoneFp=" + phoneFp);
             DataInputStream in = new DataInputStream(new BufferedInputStream(s.getInputStream()));
@@ -237,7 +238,7 @@ public class FakeLaptop {
                         break;
                     }
                     case "ping": send(out, "{\"t\":\"pong\",\"b\":{\"n\":" + field(json, "n") + "}}"); break;
-                    case "link.policy": System.out.println("POLICY " + new java.util.Date() + " keepalive_s=" + field(json, "keepalive_s") + " bulk_max_bt_bytes=" + field(json, "bulk_max_bt_bytes")); break;
+                    case "link.policy": try { s.setSoTimeout((Integer.parseInt(field(json, "keepalive_s")) * 2 + 10) * 1000); } catch (Exception e) {} System.out.println("POLICY " + new java.util.Date() + " keepalive_s=" + field(json, "keepalive_s") + " bulk_max_bt_bytes=" + field(json, "bulk_max_bt_bytes")); break;
                     case "link.p2p.offer": System.out.println("PHONE P2P OFFER mode=" + field(json, "mode") + " ssid=" + field(json, "ssid") + " pass=" + field(json, "passphrase")); break;
                     case "link.p2p.result": System.out.println("PHONE P2P RESULT ok=" + field(json, "ok") + " error=" + field(json, "error")); break;
                     case "link.p2p.close": System.out.println("PHONE P2P CLOSE"); break;

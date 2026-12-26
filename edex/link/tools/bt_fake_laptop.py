@@ -62,7 +62,12 @@ def uuid_le_bytes(u: str) -> bytes:
 
 
 class Delegate(PairingDelegate):
-    """Numeric comparison: shows the code (the laptop's dialog in eDEX) and accepts it."""
+    """
+    DisplayYesNo like eDEX-DE's BlueZ agent: numeric comparison when the phone asks for MITM (an explicit bond,
+    BtLink.bond), the code printed and accepted. Without --mitm the peer itself never demands MITM, like BlueZ
+    with the profile's require_authentication=false: the encryption-only pairing Android runs for an insecure
+    RFCOMM socket is then Just Works (no dialog on the phone). --mitm reproduces a laptop that insists on it.
+    """
 
     def __init__(self):
         super().__init__(io_capability=PairingDelegate.DISPLAY_OUTPUT_AND_YES_NO_INPUT)
@@ -247,7 +252,7 @@ class FakeLaptopBt:
             device.classic_sc_enabled = True
             device.classic_ssp_enabled = True
             device.keystore = JsonKeyStore(namespace=None, filename=self.args.keystore)
-            device.pairing_config_factory = lambda conn: PairingConfig(sc=True, mitm=True, bonding=True, delegate=Delegate())
+            device.pairing_config_factory = lambda conn: PairingConfig(sc=True, mitm=self.args.mitm, bonding=True, delegate=Delegate())
 
             # GATT: {"v":1,"psm":N} (filled in once the PSM is known).
             self.char = gatt.Characteristic(
@@ -292,6 +297,7 @@ def main():
     p.add_argument("--no-rfcomm", action="store_true")
     p.add_argument("--no-l2cap", action="store_true")
     p.add_argument("--no-advert", action="store_true")
+    p.add_argument("--mitm", action="store_true", help="demand MITM (numeric comparison) on every pairing")
     args = p.parse_args()
     while True:
         # netsimd restarts whenever an emulator (re)starts and drops every Bumble transport: join again.
