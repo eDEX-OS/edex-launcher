@@ -68,6 +68,7 @@ object LinkRuntime {
         m.start()
         f.start()
         status = LinkStatus(app, m.session).also { it.start() }
+        runCatching { LinkCompanion.observeAll(app) }
     }
 
     /**
