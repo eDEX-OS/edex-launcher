@@ -12,7 +12,8 @@ import matplotlib.pyplot as plt
 import numpy as np
 
 d = sys.argv[1]
-rows = list(csv.DictReader(open(os.path.join(d, "samples.csv"))))
+# Rows where adb failed (pid not a number: the emulator hung or died) carry no process data: dropped.
+rows = [r for r in csv.DictReader(open(os.path.join(d, "samples.csv"))) if r["pid"].isdigit()]
 events = list(csv.DictReader(open(os.path.join(d, "events.csv"))))
 fl = open(os.path.join(d, "fl.log"), errors="replace").read().splitlines()
 
@@ -121,6 +122,32 @@ for line in fl:
     if "TLS ok" in line: tls_t.append(t)
 storms = sum(1 for i in range(len(tls_t)) if sum(1 for x in tls_t[i:] if x - tls_t[i] < 2 / 60) > 3)
 
+# CPU while the screen is off: deltas between consecutive samples taken with the screen off in idle/night.
+cpu = col("cpu_user_ms") + col("cpu_sys_ms")
+scr = col("screen")
+off_ms = off_h = 0.0
+for i in range(1, len(rows)):
+    if scr[i] == 0 and scr[i - 1] == 0 and rows[i]["phase"] in ("idle", "night") and cpu[i] >= cpu[i - 1]:
+        off_ms += cpu[i] - cpu[i - 1]; off_h += h[i] - h[i - 1]
+cpu_off_s_per_h = off_ms / 1000 / off_h if off_h else float("nan")
+cpu_all_s_per_h = (cpu[-1] - cpu[0]) / 1000 / (h[-1] - h[0]) if len(h) > 1 else float("nan")
+
+# Network from netstats (batterystats' per-uid counters on the emulator stay near zero): netstats.txt is
+# `dumpsys netstats detail` taken after `dumpsys netstats --poll` at the end of the run.
+net_netstats = float("nan")
+ns = os.path.join(d, "netstats.txt")
+if os.path.exists(ns):
+    uid = open(os.path.join(d, "uid.txt")).read().strip() if os.path.exists(os.path.join(d, "uid.txt")) else None
+    start_epoch = t0.timestamp() - 7200  # buckets are 2 h; the first bucket may start before the run
+    tot, take = 0, False
+    for line in open(ns):
+        if "ident=" in line:
+            take = uid is not None and f"uid={uid} " in line and "tag=0x0" in line
+        elif take:
+            m = re.search(r"st=(\d+) rb=(\d+) rp=\d+ tb=(\d+)", line)
+            if m and int(m[1]) >= start_epoch: tot += int(m[2]) + int(m[3])
+    net_netstats = tot / 1e6
+
 last = rows[-1] if rows else {}
 def num(k):
     try: return float(last.get(k, "nan"))
@@ -128,6 +155,15 @@ def num(k):
 notif_posted, notif_rx = num("notif_posted"), num("fl_notif_rx")
 sms_sent, sms_rx = num("sms_sent"), num("fl_sms_rx")
 pids = [r["pid"] for r in rows if r["pid"]]
+# problems.txt has every process's lines: keep only the launcher's pids.
+own = set(pids)
+own_problems = []
+pp = os.path.join(d, "problems.txt")
+if os.path.exists(pp):
+    for l in open(pp, errors="replace"):
+        f = l.split()
+        if len(f) > 3 and (f[2] in own or "ANR in dev.nullsect0r" in l or "Process: dev.nullsect0r" in l): own_problems.append(l.rstrip())
+own_strict = sum(1 for l in own_problems if "StrictMode" in l)
 per_h = lambda v: v / hours if hours else float("nan")
 
 rep = f"""# eDEX Link soak report
@@ -147,7 +183,8 @@ CPU never really suspends.
 | wakelock acquisitions | {wl[-1]:.0f} total, {per_h(wl[-1]):.1f}/h, held {col('wakelock_ms')[-1]/1000:.0f} s |
 | jobs | {jobs[-1]:.0f} total, {per_h(jobs[-1]):.1f}/h |
 | network (uid) | {net[-1]:.2f} MB, {per_h(net[-1]) * 24:.1f} MB/day extrapolated |
-| CPU (uid) | {(col('cpu_user_ms')[-1] + col('cpu_sys_ms')[-1]) / 1000:.0f} s |
+| CPU (uid) | {(col('cpu_user_ms')[-1] + col('cpu_sys_ms')[-1]) / 1000:.0f} s total; {cpu_all_s_per_h:.0f} s/h overall, {cpu_off_s_per_h:.1f} s/h with the screen off ({off_h:.1f} h) |
+| network (netstats, uid, all interfaces) | {net_netstats:.2f} MB, {per_h(net_netstats) * 24:.1f} MB/day extrapolated |
 | TLS sessions at laptop | {tls} ({per_h(tls):.1f}/h); driver caused {fl_restarts} laptop restarts + {wifi_offs} Wi-Fi offs |
 | reconnect storms (>3 sessions in 2 min) | {storms} |
 | keepalive in idle/night | policy 240 s for {share240 * 100:.0f}% of idle pings; median idle ping gap {np.median(idle_iv) if idle_iv else float('nan'):.0f} s ({len(idle_iv)} gaps) |
@@ -155,7 +192,7 @@ CPU never really suspends.
 | notifications posted → at laptop | {notif_posted:.0f} → {notif_rx:.0f} (dropped by design while offline) |
 | SMS sent → at laptop | {sms_sent:.0f} → {sms_rx:.0f} |
 | laptop seq sent / max phone ack | {num('fl_seq_sent'):.0f} / {num('fl_max_ack'):.0f} |
-| crashes / ANRs / StrictMode lines | {num('logcat_crash'):.0f} / {num('logcat_anr'):.0f} / {num('logcat_strict'):.0f} |
+| crashes / ANRs / StrictMode lines (launcher pids) | {num('logcat_crash'):.0f} / {num('logcat_anr'):.0f} / {own_strict} ({len(own_problems)} problem lines from the launcher) |
 | process pids seen | {len(set(pids))} ({', '.join(sorted(set(pids)))}) |
 
 ![memory](memory.png)
