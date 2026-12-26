@@ -8,10 +8,14 @@ import dev.nullsect0r.edex.link.net.BulkPlanner
 import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
+import org.junit.Rule
 import org.junit.Test
+import org.junit.rules.Timeout
 import kotlin.random.Random
 
 class ResumeAcrossLinksTest {
+    @get:Rule val timeout: Timeout = Timeout.seconds(60)
+
     /** One connection (a reconnect of the same transport is a new object, as a new LinkConnection is). */
     private class Conn(val link: String) {
         val inFlight = ArrayDeque<Pair<Long, ByteArray>>()
