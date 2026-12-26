@@ -34,6 +34,15 @@ class BlePresenceTest {
         assertTrue(BlePresence.matches(pairId, BleAdvert.serviceData(adv, service), 1_766_000_000))
     }
 
+    @Test fun rotatingIdToleratesOneEpochEitherWay() {
+        val boundary = 1_766_000_700L // a multiple of 900
+        // The laptop just switched to the new epoch; the phone's clock is 3 s behind.
+        assertTrue(BlePresence.matches(pairId, Crypto.bleRotatingId(pairId, boundary), boundary - 3))
+        assertTrue(BlePresence.matches(pairId, Crypto.bleRotatingId(pairId, boundary - 900), boundary + 3))
+        assertFalse(BlePresence.matches(pairId, Crypto.bleRotatingId(pairId, boundary + 900), boundary - 3))
+        assertFalse(BlePresence.matches(pairId, Crypto.bleRotatingId(pairId, boundary - 1800), boundary + 3))
+    }
+
     @Test fun otherServiceDataIsIgnored() {
         val adv = byteArrayOf(0x02, 0x01, 0x06, 0x19, 0x21) + le(UUID.randomUUID()) + ByteArray(8)
         assertNull(BleAdvert.serviceData(adv, service))

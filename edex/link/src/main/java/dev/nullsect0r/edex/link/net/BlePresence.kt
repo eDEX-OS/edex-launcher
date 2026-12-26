@@ -81,11 +81,16 @@ object BlePresence {
         runCatching { BtLink.adapter(context)?.bluetoothLeScanner?.stopScan(intent(context)) }
     }
 
-    /** True when [data] (8-byte service data) is the pair's rotating id for now or the previous epoch. */
+    /**
+     * True when [data] (8-byte service data) is the pair's rotating id for the previous, current or next epoch.
+     * §10.5 names current and previous; the next one too covers a phone clock a little behind the laptop's
+     * right after a boundary (the laptop re-advertises exactly on it, and FIRST_MATCH isn't repeated, so a
+     * miss there lasted the whole stay). Phone-side only: the laptop checks nothing.
+     */
     fun matches(pairId: String, data: ByteArray?, nowS: Long = System.currentTimeMillis() / 1000): Boolean {
         if (data == null || data.size < 8) return false
         val id = data.copyOf(8)
-        return id.contentEquals(Crypto.bleRotatingId(pairId, nowS)) || id.contentEquals(Crypto.bleRotatingId(pairId, nowS - 900))
+        return longArrayOf(nowS, nowS - 900, nowS + 900).any { id.contentEquals(Crypto.bleRotatingId(pairId, it)) }
     }
 
     private fun serviceData(r: ScanResult): ByteArray? = r.scanRecord?.let { rec ->
@@ -97,6 +102,14 @@ object BlePresence {
             val results: List<ScanResult> = if (Build.VERSION.SDK_INT >= 33)
                 intent.getParcelableArrayListExtra("android.bluetooth.le.extra.LIST_SCAN_RESULT", ScanResult::class.java) ?: emptyList()
             else @Suppress("DEPRECATION") intent.getParcelableArrayListExtra("android.bluetooth.le.extra.LIST_SCAN_RESULT") ?: emptyList()
+            // A failed scan is delivered here too (no results): it isn't running, so don't trust "not present".
+            val error = intent.getIntExtra("android.bluetooth.le.extra.ERROR_CODE", 0)
+            if (error != 0) {
+                android.util.Log.w("EdexLink", "ble presence: scan failed ($error)")
+                scanning = false
+                onChange?.invoke()
+                return
+            }
             val lost = intent.getIntExtra("android.bluetooth.le.extra.CALLBACK_TYPE", ScanSettings.CALLBACK_TYPE_FIRST_MATCH) ==
                 ScanSettings.CALLBACK_TYPE_MATCH_LOST
             // MATCH_LOST: that advertiser address went away (the laptop left, or rotated its address: the new
