@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- SPDX-License-Identifier: AGPL-3.0-or-later
+     eDEX: the F-Droid build updates through F-Droid, so it has no self-updater (src/default only) and drops the
+     install permission that only the updater uses. No SMS or call-log access either (those live in src/default).
+     CI checks the merged manifest with scripts/ci/manifest-guard.sh fdroid. -->
+<manifest xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:tools="http://schemas.android.com/tools">
+    <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" tools:node="remove" />
+</manifest>
