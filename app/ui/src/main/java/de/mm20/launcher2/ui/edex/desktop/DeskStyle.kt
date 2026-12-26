@@ -13,7 +13,7 @@ import de.mm20.launcher2.ui.R
 
 object DeskStyle {
     val bg = Color(0xFF070907)
-    val panel = Color(0xF00D100D)
+    val panel = Color(0xFF0D100D)
     val title = Color(0xFF111511)
     val titleFocused = Color(0xFF0F1A1D)
     val line = Color(0xFF262A22)

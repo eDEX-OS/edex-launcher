@@ -63,6 +63,10 @@ class ShellSession(home: File) {
     private val writer = process?.outputStream?.let { OutputStreamWriter(it) }
 
     init {
+        if (process != null) lines.add("eDEX terminal · /system/bin/sh in the launcher's sandbox (no root, no tty) · cwd ${home.absolutePath}")
+    }
+
+    init {
         process?.let { p ->
             thread(isDaemon = true, name = "edex-desk-sh") {
                 val r = InputStreamReader(p.inputStream)
