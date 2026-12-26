@@ -54,4 +54,20 @@ class DialPolicyTest {
         assertFalse(DialPolicy.dialBt(false, scanning = true, lanUp = false, lastBlindMs = now - 60_000, nowMs = now))
         assertTrue(DialPolicy.dialBt(false, scanning = true, lanUp = false, lastBlindMs = now - DialPolicy.BLIND_BT_INTERVAL_MS, nowMs = now))
     }
+
+    /** Wi-Fi came back while the session ran on Bluetooth: LAN is dialled again (it used to be skipped). */
+    @Test fun lanDialledWhileOnBt() {
+        assertTrue(DialPolicy.wantLan("bt"))
+        assertTrue(DialPolicy.wantLan(null))
+        assertTrue(DialPolicy.wantLan("relay"))
+        assertFalse(DialPolicy.wantLan("lan"))
+    }
+
+    @Test fun onBtKeepProbingWhileLanPossible() {
+        assertFalse(DialPolicy.bestTier("bt", lanPossible = true))
+        assertTrue(DialPolicy.bestTier("bt", lanPossible = false))
+        assertTrue(DialPolicy.bestTier("lan", lanPossible = true))
+        assertFalse(DialPolicy.bestTier("tailnet", lanPossible = false))
+        assertFalse(DialPolicy.bestTier(null, lanPossible = false))
+    }
 }

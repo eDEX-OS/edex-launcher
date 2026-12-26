@@ -406,7 +406,8 @@ class LinkManager(
             val activeRank = session.active?.let { rank[it.link] } ?: 99
             var added = false
             // LAN first, then tailnet, then the relay; only links better than the active one.
-            if (activeRank > 0 && "lan" !in off && !session.has("lan") && DialPolicy.dialLan(localWatched, localNet != null)) added = tryTcp(tls, lan)
+            val lanPossible = "lan" !in off && DialPolicy.dialLan(localWatched, localNet != null)
+            if (DialPolicy.wantLan(session.active?.link) && lanPossible && !session.has("lan")) added = tryTcp(tls, lan)
             // Bluetooth rides along with LAN as hot standby (or carries the session alone): dialled while the
             // laptop is in range (BLE / companion presence), or when there is no LAN link.
             val bt = btAddress(peer)
@@ -451,7 +452,7 @@ class LinkManager(
             // Connected on the best tier: idle. Connected on a worse tier: probe better links every 60 s (5 min with
             // the screen off). Nothing up: back off to 60 s (5 min with the screen off); events reset it.
             val wait = DialPolicy.loopWaitMs(
-                bestTier = session.active?.let { rank[it.link] == 0 } == true, connected = session.active != null,
+                bestTier = DialPolicy.bestTier(session.active?.link, lanPossible && lan.isNotEmpty()), connected = session.active != null,
                 added = added, backoffMs = backoff, screenOn = screenOn,
             ).also { if (session.active == null && !added) backoff = DialPolicy.nextBackoffMs(backoff, screenOn) }
             val retryIn = noLinkRetryAt.takeIf { it > 0 }?.let { (it - System.currentTimeMillis()).coerceAtLeast(100) }

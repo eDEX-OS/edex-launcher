@@ -215,6 +215,20 @@ object DialPolicy {
      */
     fun dialLan(watched: Boolean, localNetUp: Boolean): Boolean = !watched || localNetUp
 
+    /**
+     * LAN is wanted whenever it isn't the active link. Bluetooth shares LAN's tier for the tailnet/relay
+     * decisions, but it is LAN's standby, not a substitute: a session on `bt` still dials LAN when Wi-Fi comes
+     * back (PROTOCOL §6: lan active, bt hot standby).
+     */
+    fun wantLan(activeLink: String?): Boolean = activeLink != "lan"
+
+    /**
+     * The loop may idle ([BEST_TIER_WAIT_MS]) only on LAN, or on Bluetooth while there is no local network to
+     * try LAN on; on Bluetooth with Wi-Fi up (LAN refused for now) it keeps probing like on a worse tier.
+     */
+    fun bestTier(activeLink: String?, lanPossible: Boolean): Boolean =
+        activeLink == "lan" || (activeLink == "bt" && !lanPossible)
+
     /** Dial loop: wait when already on the best tier (only events matter then). */
     const val BEST_TIER_WAIT_MS = 300_000L
     /** Probing for a better link while on a worse one, and the backoff cap with nothing up: screen on / off. */
