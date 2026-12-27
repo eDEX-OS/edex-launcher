@@ -97,6 +97,8 @@ fun BoxScope.EdexChromeOverlay() {
         ) {
             val len = 28.dp.toPx()
             val w = 2.dp.toPx()
+            // The bottom pair fades with the HUD: an open search or drawer list scrolls underneath it.
+            val bottom = EdexScaffoldProgress.hudAlpha(EdexScaffoldProgress.value)
             val corners = listOf(
                 Offset(0f, 0f) to Offset(1f, 1f),
                 Offset(size.width, 0f) to Offset(-1f, 1f),
@@ -104,16 +106,19 @@ fun BoxScope.EdexChromeOverlay() {
                 Offset(size.width, size.height) to Offset(-1f, -1f),
             )
             for ((p, d) in corners) {
+                val a = if (d.y < 0f) bottom else 1f
+                if (a <= 0f) continue
+                val tint = accent.copy(alpha = accent.alpha * a)
                 if (chrome.glow > 0f) {
                     for (i in 1..3) {
                         val gw = w + i * 3.dp.toPx()
-                        val ga = accent.copy(alpha = 0.10f * chrome.glow / i)
+                        val ga = tint.copy(alpha = tint.alpha * 0.10f * chrome.glow / i)
                         drawLine(ga, p, Offset(p.x + d.x * len, p.y), gw, StrokeCap.Round)
                         drawLine(ga, p, Offset(p.x, p.y + d.y * len), gw, StrokeCap.Round)
                     }
                 }
-                drawLine(accent, p, Offset(p.x + d.x * len, p.y), w, StrokeCap.Square)
-                drawLine(accent, p, Offset(p.x, p.y + d.y * len), w, StrokeCap.Square)
+                drawLine(tint, p, Offset(p.x + d.x * len, p.y), w, StrokeCap.Square)
+                drawLine(tint, p, Offset(p.x, p.y + d.y * len), w, StrokeCap.Square)
             }
         }
     }
