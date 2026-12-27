@@ -50,7 +50,7 @@ public class CrashUtil {
 
         String crashReportPath = CrashReporter.getCrashReportPath();
         String filename = getCrashLogTime() + Constants.CRASH_SUFFIX + Constants.FILE_EXTENSION;
-        writeToFile(crashReportPath, filename, getStackTrace(throwable));
+        writeToFile(crashReportPath, filename, getStackTrace(throwable) + threadInfo());
 
         //if (crashReportPath.isEmpty()) crashReportPath = getDefaultPath();
 
@@ -58,6 +58,24 @@ public class CrashUtil {
             showNotification(throwable.getLocalizedMessage(), filename);
         } catch (UnsupportedEncodingException e) {
             e.printStackTrace();
+        }
+    }
+
+    /** eDEX: writes an exception report on the calling thread (no new thread: there may be none to spare). */
+    public static void saveNonFatal(final Throwable throwable) {
+        try {
+            String filename = getCrashLogTime() + Constants.EXCEPTION_SUFFIX + Constants.FILE_EXTENSION;
+            writeToFile(CrashReporter.getCrashReportPath(), filename, getStackTrace(throwable) + threadInfo());
+        } catch (Throwable ignored) {
+        }
+    }
+
+    /** eDEX: which thread died and how many were alive (thread exhaustion shows up here). */
+    private static String threadInfo() {
+        try {
+            return "\nThread: " + Thread.currentThread().getName() + "\nLive threads: " + Thread.getAllStackTraces().size() + "\n";
+        } catch (Throwable t) {
+            return "";
         }
     }
 
