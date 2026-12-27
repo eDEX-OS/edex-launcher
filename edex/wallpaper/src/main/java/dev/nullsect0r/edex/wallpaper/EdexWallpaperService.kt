@@ -17,7 +17,6 @@ import java.util.concurrent.Executor
 import android.provider.Settings
 import android.app.WallpaperColors
 import android.graphics.Bitmap
-import android.graphics.Color
 import android.graphics.ImageDecoder
 import android.graphics.SurfaceTexture
 import android.media.MediaPlayer
@@ -378,8 +377,11 @@ class EdexWallpaperService : WallpaperService() {
                     val small = bmp.scale(w, h)
                     WallpaperColors.fromBitmap(small).also { if (small !== bmp) small.recycle() }
                 } else {
+                    // Procedural scenes are mostly the theme background, which is light with a light system
+                    // theme (Modern). fromBitmap also sets the dark-text hint; the plain constructor never does.
                     val bg = prefs.getInt(EdexWallpaperPrefs.KEY_BG, 0xFF070907.toInt())
-                    WallpaperColors(Color.valueOf(bg), null, null)
+                    val solid = Bitmap.createBitmap(8, 8, Bitmap.Config.ARGB_8888).apply { eraseColor(bg) }
+                    WallpaperColors.fromBitmap(solid).also { solid.recycle() }
                 }
             } catch (t: Throwable) {
                 Log.w(TAG, "colors", t); return
