@@ -1,0 +1,3 @@
+• eDEX Link: Bluetooth finds the laptop reliably, Wi-Fi Direct and hotspot fixes, optional mirroring of private notifications, security fixes
+• Battery: relay check every 30–60 min, Aetheris live connection only while the screen is on, lighter live background
+• Classic HUD fades out while search or the drawer is open

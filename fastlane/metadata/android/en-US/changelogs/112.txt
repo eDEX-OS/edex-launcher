@@ -1,0 +1,2 @@
+• eDEX Link: switches back from Bluetooth to Wi-Fi within seconds, reconnects when Bluetooth turns on, big files over the relay no longer drop the link, unpair stops reconnecting
+• Wi-Fi Direct and phone status need eDEX-DE 4.16 or later

@@ -1,0 +1,2 @@
+• eDEX desktop on external monitors: apps in windows, taskbar, launcher, terminal, files and system info
+• Linux apps through Termux: setup checklist and app list (Settings → Integrations → Linux apps)

@@ -1,0 +1,3 @@
+• Modern look with a light system theme: home screen text turns dark over the light live background
+• Classic look: the bottom corner brackets fade out while search or the drawer is open
+• F-Droid listing: eDEX screenshots
