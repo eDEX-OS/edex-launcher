@@ -1,0 +1,1 @@
+• Fixes a repeated crash from OkHttp ("Check failed." in TaskRunner); crash reports share the full trace
