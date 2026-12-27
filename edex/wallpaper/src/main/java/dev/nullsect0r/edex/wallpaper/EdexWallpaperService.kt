@@ -12,9 +12,12 @@ import android.media.MediaMetadataRetriever
 import android.os.PowerManager
 import android.view.Choreographer
 import androidx.core.content.ContextCompat
+import androidx.core.graphics.scale
 import java.util.concurrent.Executor
 import android.provider.Settings
+import android.app.WallpaperColors
 import android.graphics.Bitmap
+import android.graphics.Color
 import android.graphics.ImageDecoder
 import android.graphics.SurfaceTexture
 import android.media.MediaPlayer
@@ -52,6 +55,7 @@ class EdexWallpaperService : WallpaperService() {
     private inner class EdexEngine : Engine(), SharedPreferences.OnSharedPreferenceChangeListener {
         private val thread = HandlerThread("edex-wallpaper").apply { start() }
         private val gl = Handler(thread.looper)
+        private val mainHandler = Handler(android.os.Looper.getMainLooper())
         private var egl: EglCore? = null
         private var surface: EGLSurface? = null
         private var program: Program? = null
@@ -95,6 +99,11 @@ class EdexWallpaperService : WallpaperService() {
         private var pausedAt = -1L
         private var pausedTotal = 0L
         private val prefs = EdexWallpaperPrefs.prefs(this@EdexWallpaperService)
+        /**
+         * What the launcher reads to pick light or dark text over the home screen (search bar, clock). Without
+         * it Android reports nothing and the launcher assumes a dark wallpaper: white text on a light picture.
+         */
+        @Volatile private var colors: WallpaperColors? = null
 
         /** Procedural scenes animate; Picture/Pack change only with parallax and Video with its own frames. */
         private val animating get() = !reduced && !throttled && !broken && scene in PROCEDURAL
@@ -315,7 +324,10 @@ class EdexWallpaperService : WallpaperService() {
             when (key) {
                 EdexWallpaperPrefs.KEY_STILL -> gl.post { applyMotionSetting() }
                 // Colours are read every frame: no rebuild (no re-decode, no video restart) for a theme change.
-                EdexWallpaperPrefs.KEY_BG, EdexWallpaperPrefs.KEY_ACCENT -> requestRender()
+                EdexWallpaperPrefs.KEY_BG, EdexWallpaperPrefs.KEY_ACCENT -> {
+                    requestRender()
+                    gl.post { if (scene != Scene.Picture && scene != Scene.Pack) publishColors(null) }
+                }
                 else -> gl.post { dirty = true; refresh() }
             }
         }
@@ -356,6 +368,30 @@ class EdexWallpaperService : WallpaperService() {
             deleteTexture(depthTex); depthTex = 0
         }
 
+        /** GL thread. Reports [colors] for [bmp] (a picture or the pack's flat image), or the theme background otherwise. */
+        private fun publishColors(bmp: Bitmap?) {
+            if (Build.VERSION.SDK_INT < 27) return
+            val c = try {
+                if (bmp != null) {
+                    // A small copy: fromBitmap quantizes every pixel it is given.
+                    val (w, h) = DecodeSize.toneSample(bmp.width, bmp.height)
+                    val small = bmp.scale(w, h)
+                    WallpaperColors.fromBitmap(small).also { if (small !== bmp) small.recycle() }
+                } else {
+                    val bg = prefs.getInt(EdexWallpaperPrefs.KEY_BG, 0xFF070907.toInt())
+                    WallpaperColors(Color.valueOf(bg), null, null)
+                }
+            } catch (t: Throwable) {
+                Log.w(TAG, "colors", t); return
+            }
+            if (c == colors) return
+            colors = c
+            mainHandler.post { notifyColorsChanged() }
+        }
+
+        @androidx.annotation.RequiresApi(27)
+        override fun onComputeColors(): WallpaperColors? = colors
+
         private fun rebuild() {
             releaseGl()
             dirty = false
@@ -366,6 +402,7 @@ class EdexWallpaperService : WallpaperService() {
                 val bmp = loadPicture()
                 if (bmp == null) scene = Scene.Grid else {
                     texture = uploadBitmap(bmp); texW = bmp.width.toFloat(); texH = bmp.height.toFloat()
+                    publishColors(bmp)
                     bmp.recycle()
                 }
             }
@@ -381,6 +418,7 @@ class EdexWallpaperService : WallpaperService() {
                 scene = Scene.Stars
                 Program(Scenes.VS, Scenes.fragment(Scene.Stars))
             }
+            if (scene != Scene.Picture && scene != Scene.Pack) publishColors(null)
             this.scene = scene
         }
 
@@ -458,7 +496,9 @@ class EdexWallpaperService : WallpaperService() {
             maxd = m.optDouble("maxd", 0.6).toFloat()
             val (want, glMax) = decodeSides()
             val flat = decodeCapped(java.io.File(dir, "flat.jpg"), want, glMax)
-            texture = uploadBitmap(flat); texW = flat.width.toFloat(); texH = flat.height.toFloat(); flat.recycle()
+            texture = uploadBitmap(flat); texW = flat.width.toFloat(); texH = flat.height.toFloat()
+            publishColors(flat)
+            flat.recycle()
             val depth = decodeCapped(java.io.File(dir, "depth.png"), want, glMax)
             depthTex = uploadBitmap(depth); depth.recycle()
             true

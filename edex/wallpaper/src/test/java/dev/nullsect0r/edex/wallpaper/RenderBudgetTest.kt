@@ -107,4 +107,11 @@ class RenderBudgetTest {
         assertEquals(1080 to 2400, RenderScale.size(1080, 2400, 1f))
         assertEquals(1f, RenderScale.of(Scene.Picture))
     }
+
+    @Test
+    fun toneSampleIsSmallAndKeepsAspect() {
+        assertEquals(128 to 96, DecodeSize.toneSample(4000, 3000))
+        assertEquals(72 to 128, DecodeSize.toneSample(1080, 1920))
+        assertEquals(100 to 50, DecodeSize.toneSample(100, 50))
+    }
 }

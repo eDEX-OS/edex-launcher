@@ -54,6 +54,12 @@ object DecodeSize {
         return max(1, (srcW * s).toInt()) to max(1, (srcH * s).toInt())
     }
 
+    /** Longest side of the copy whose colours are reported to the launcher (light or dark text). */
+    const val TONE_SIDE = 128
+
+    /** Size of that copy for a [srcW]×[srcH] image: aspect kept, never upscaled. */
+    fun toneSample(srcW: Int, srcH: Int): Pair<Int, Int> = target(srcW, srcH, TONE_SIDE)
+
     /**
      * BitmapFactory inSampleSize (power of two) for a [srcW]×[srcH] image: the largest that still decodes at
      * least [wantSide] on the long side (no visible loss), then raised until the result fits the hard caps
