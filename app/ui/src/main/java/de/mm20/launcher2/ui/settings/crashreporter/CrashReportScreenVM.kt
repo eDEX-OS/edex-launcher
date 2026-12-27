@@ -33,7 +33,7 @@ class CrashReportScreenVM : ViewModel() {
         val url = Uri.Builder()
             .scheme("https")
             .authority("github.com")
-            .path("MM2-0/Kvaesitso/issues/new")
+            .path("eDEX-OS/edex-launcher/issues/new")
             .appendQueryParameter("template", "99-crash-report.yml")
             .appendQueryParameter("title", title)
             .appendQueryParameter("stacktrace", stacktrace)
@@ -68,19 +68,23 @@ class CrashReportScreenVM : ViewModel() {
     }
 
     fun shareCrashReport(context: Context, crashReport: CrashReport) {
-
         val uri = FileProvider.getUriForFile(
             context,
             context.applicationContext.packageName + ".fileprovider",
             File(crashReport.filePath)
         )
-        val intent = Intent(Intent.ACTION_SEND)
-        intent.type = "*/*"
-        intent.putExtra(
-            Intent.EXTRA_TEXT,
-            CrashReporter.getDeviceInformation(context).toFormattedString()
-        )
-        intent.putExtra(Intent.EXTRA_STREAM, uri)
+        // eDEX: the full trace goes in the text too. Many share targets (chats, Aetheris) drop the attached
+        // file, which left only the device information.
+        val text = CrashReporter.getDeviceInformation(context).toFormattedString() +
+            "\n\n" + (crashReport.stacktrace ?: File(crashReport.filePath).readText()).take(100_000)
+        val intent = Intent(Intent.ACTION_SEND).apply {
+            type = "text/plain"
+            putExtra(Intent.EXTRA_SUBJECT, crashReport.summary)
+            putExtra(Intent.EXTRA_TEXT, text)
+            putExtra(Intent.EXTRA_STREAM, uri)
+            clipData = android.content.ClipData.newRawUri(null, uri)
+            addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+        }
         context.startActivity(Intent.createChooser(intent, "Share via"))
     }
 
