@@ -50,4 +50,14 @@ class HeapWatchTest {
         assertTrue(HeapWatch.shouldDump(250L shl 20, max, 2))
         assertFalse(HeapWatch.shouldDump(1, 0, 3))
     }
+
+    @Test
+    fun findsTheDumpAReportMentions() {
+        val f = java.io.File.createTempFile("edex-heap-20261227-200000", ".hprof.gz").apply { deleteOnExit() }
+        val report = "java.lang.Exception: ${HeapWatch.NOTE}${f.path} (Java heap 410 of 512 MB). Share this report to send it.\n\tat x"
+        assertTrue(HeapWatch.dumpIn(report) == f)
+        assertTrue(HeapWatch.dumpIn("java.lang.OutOfMemoryError: Failed to allocate") == null)
+        f.delete()
+        assertTrue(HeapWatch.dumpIn(report) == null)
+    }
 }

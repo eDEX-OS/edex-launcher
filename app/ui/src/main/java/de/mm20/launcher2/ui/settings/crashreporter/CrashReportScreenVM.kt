@@ -68,10 +68,12 @@ class CrashReportScreenVM : ViewModel() {
     }
 
     fun shareCrashReport(context: Context, crashReport: CrashReport) {
+        // eDEX: a report that notes a heap dump attaches the dump (the report text goes along as text).
+        val attachment = de.mm20.launcher2.crashreporter.HeapWatch.dumpIn(crashReport.stacktrace) ?: File(crashReport.filePath)
         val uri = FileProvider.getUriForFile(
             context,
             context.applicationContext.packageName + ".fileprovider",
-            File(crashReport.filePath)
+            attachment
         )
         // eDEX: the full trace goes in the text too. Many share targets (chats, Aetheris) drop the attached
         // file, which left only the device information.

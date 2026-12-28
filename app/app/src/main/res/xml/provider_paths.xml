@@ -5,4 +5,6 @@
     <cache-path
         name="cache"
         path="."/>
+    <!-- eDEX: heap dumps (HeapWatch), shared only from a crash report -->
+    <files-path name="heap" path="heap/" />
 </paths>
