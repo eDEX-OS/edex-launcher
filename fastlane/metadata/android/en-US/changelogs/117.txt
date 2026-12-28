@@ -1,0 +1,1 @@
+• Out-of-memory crashes: more memory headroom and a heap snapshot (Downloads/eDEX) to find the cause; crash report text can be copied
