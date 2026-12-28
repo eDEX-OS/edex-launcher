@@ -1,0 +1,1 @@
+• The out-of-memory snapshot stays in the app and is attached only when you share its crash report
