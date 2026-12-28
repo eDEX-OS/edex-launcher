@@ -33,10 +33,11 @@ class BatteryPolicyTest {
         assertEquals(true, RelayPolicy.shouldCheck(RelayPolicy.Trigger.Periodic, emptyList(), relayHeld = false, relayAllowed = true))
     }
 
-    @Test fun relayWebSocketPingStaysInsideTheProxyTimeout() {
-        assertEquals(60L, RelayPolicy.wsPingS())
-        // The proxy cuts after PROXY_IDLE_S of silence: leave a margin for a late ping.
-        assertTrue(RelayPolicy.WS_PING_S <= RelayPolicy.PROXY_IDLE_S - 15)
+    @Test fun relayIdleKeepaliveStaysInsideTheProxyTimeout() {
+        // No OkHttp ping: the session keepalive alone must beat the proxy's idle cut, dead-link window included.
+        assertEquals(0L, RelayPolicy.wsPingS())
+        assertTrue(KeepalivePolicy.IDLE_S <= RelayPolicy.PROXY_IDLE_S - 15)
+        assertTrue(2 * KeepalivePolicy.IDLE_S + 5 < RelayPolicy.PROXY_IDLE_S)
     }
 
     @Test fun dialLoopBestTierIdlesFiveMinutes() {

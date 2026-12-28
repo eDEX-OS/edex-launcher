@@ -170,25 +170,25 @@ object RelayPolicy {
     }
 
     /**
-     * Idle timeout of the reverse proxy in front of the production relay (nginx proxy_read_timeout /
-     * proxy_send_timeout, 90 s): a relay WebSocket with no frame in either direction for this long is cut.
-     * The relay itself has no idle timeout and sends no pings.
+     * Idle timeout of the reverse proxy in front of the production relay (NPM proxy host 75, server-level
+     * proxy_read_timeout / proxy_send_timeout, raised from 90 to 600 s on 2026-12-28): a relay WebSocket with no
+     * frame in either direction for this long is cut. The relay (v4.15.2+) pings after 330 s idle itself.
      */
-    const val PROXY_IDLE_S = 90L
+    const val PROXY_IDLE_S = 600L
 
     /**
-     * OkHttp WebSocket ping on the phone's relay sockets (was 30 s, ~2,900 radio wakeups a day on LTE while the
-     * relay link is held). 60 s keeps the phone's leg inside [PROXY_IDLE_S] even when the session keepalive is
-     * at its idle 240 s. If the proxy timeout goes to 600 s: 240 s (or switch the ping off, below).
+     * OkHttp WebSocket ping on the phone's relay sockets, used while the proxy cut idle sockets after 90 s
+     * (30 s, then 60 s). Kept for [WS_PING_ENABLED].
      */
     const val WS_PING_S = 60L
 
     /**
-     * SWITCH: OkHttp WebSocket pings on (true) or off. Planned off once the relay epoch bug is fixed and the
-     * proxy idle timeout is 600 s, so the session keepalive (25 / 240 s) alone keeps the socket alive and the
-     * session's dead-link timer notices a dead one. Not yet: keep true.
+     * SWITCH: OkHttp WebSocket pings off since 2026-12-28. The relay's epoch bug is fixed, the proxy idle timeout
+     * is [PROXY_IDLE_S], and the session keepalive (25 / 240 s, [KeepalivePolicy]) keeps the socket alive on its
+     * own; the session's dead-link timer (2 intervals + 5 s) notices a dead one. Saves a radio wake a minute while
+     * the relay link is held. Turn back on only if the proxy timeout drops below the idle keepalive.
      */
-    const val WS_PING_ENABLED = true
+    const val WS_PING_ENABLED = false
 
     /** The OkHttp ping interval in seconds (0 = off). */
     fun wsPingS(): Long = if (WS_PING_ENABLED) WS_PING_S else 0L
