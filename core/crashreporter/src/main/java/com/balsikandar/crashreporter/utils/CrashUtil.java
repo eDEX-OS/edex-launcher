@@ -73,7 +73,14 @@ public class CrashUtil {
     /** eDEX: which thread died and how many were alive (thread exhaustion shows up here). */
     private static String threadInfo() {
         try {
-            return "\nThread: " + Thread.currentThread().getName() + "\nLive threads: " + Thread.getAllStackTraces().size() + "\n";
+            Runtime rt = Runtime.getRuntime();
+            long mb = 1024 * 1024;
+            String[] fds = new java.io.File("/proc/self/fd").list();
+            return "\nThread: " + Thread.currentThread().getName()
+                    + "\nLive threads: " + Thread.getAllStackTraces().size()
+                    + "\nJava heap: " + (rt.totalMemory() - rt.freeMemory()) / mb + " of " + rt.maxMemory() / mb + " MB"
+                    + "\nNative heap: " + android.os.Debug.getNativeHeapAllocatedSize() / mb + " MB"
+                    + "\nOpen files: " + (fds == null ? "?" : fds.length) + "\n";
         } catch (Throwable t) {
             return "";
         }

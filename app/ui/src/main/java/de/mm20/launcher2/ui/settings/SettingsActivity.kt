@@ -380,7 +380,9 @@ class SettingsActivity : BaseActivity() {
                             val scrim = HorizontalSharedAxisNavigationTransitions.scrimColor
                             NavDisplay(
                                 backStack = backStack,
-                                onBack = { backStack.removeLastOrNull() },
+                                // eDEX: a second Back during the pop animation reached here with one entry left
+                                // and emptied the stack ("NavDisplay backstack cannot be empty" crash).
+                                onBack = { if (backStack.size > 1) backStack.removeLastOrNull() else activity?.finish() },
                                 entryProvider = entryProvider,
                                 transitionSpec = {
                                     HorizontalSharedAxisNavigationTransitions.forwardTransform()
