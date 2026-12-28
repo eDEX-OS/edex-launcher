@@ -1,12 +1,10 @@
 package de.mm20.launcher2.ui.settings.crashreporter
 
 import androidx.compose.foundation.background
-import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.rememberScrollState
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -57,12 +55,11 @@ fun CrashReportScreen(fileName: String) {
                 modifier = Modifier
                     .fillMaxWidth()
                     .clip(MaterialTheme.shapes.medium)
-                    .background(MaterialTheme.colorScheme.surfaceBright)
-                    .horizontalScroll(
-                        rememberScrollState()
-                    ),
+                    .background(MaterialTheme.colorScheme.surfaceBright),
             ) {
+                // eDEX: wrapped (no sideways scrolling) and selectable, so a long-press copies the trace.
                 crashReport?.stacktrace?.let {
+                    androidx.compose.foundation.text.selection.SelectionContainer {
                     Text(
                         text = it,
                         modifier = Modifier.padding(12.dp),
@@ -73,6 +70,7 @@ fun CrashReportScreen(fileName: String) {
                             MaterialTheme.colorScheme.primary
                         },
                     )
+                    }
                 }
             }
         }

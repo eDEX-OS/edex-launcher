@@ -24,6 +24,7 @@ public class CrashReporterInitProvider extends ContentProvider {
     @Override
     public boolean onCreate() {
         CrashReporter.initialize(getContext());
+        de.mm20.launcher2.crashreporter.HeapWatch.INSTANCE.start(getContext());
         return true;
     }
 

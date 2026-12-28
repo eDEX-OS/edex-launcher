@@ -40,3 +40,14 @@ class OkHttpTaskRunnerBugTest {
         assertFalse(OkHttpTaskRunnerBug.matches(worker, ex("Check failed.", "a.B" to "c", "a.B" to "d", "a.B" to "e", runner to "afterRun")))
     }
 }
+
+class HeapWatchTest {
+    @Test
+    fun dumpsOnlyWhenHeapStaysHigh() {
+        val max = 256L shl 20
+        assertFalse(HeapWatch.shouldDump(100L shl 20, max, 5))
+        assertFalse(HeapWatch.shouldDump(250L shl 20, max, 1))
+        assertTrue(HeapWatch.shouldDump(250L shl 20, max, 2))
+        assertFalse(HeapWatch.shouldDump(1, 0, 3))
+    }
+}
