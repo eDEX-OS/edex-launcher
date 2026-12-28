@@ -1,0 +1,1 @@
+• eDEX Link over the relay uses less battery: no extra keepalive ping every minute
